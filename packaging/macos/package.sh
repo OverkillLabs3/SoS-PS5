@@ -86,10 +86,13 @@ iconutil -c icns "$iconset" -o "$resources/SonsOfSparta.icns"
 rm -r -- "$iconset"
 
 echo 'Checking the libraries ...'
+oldest=13.3  # as in Info.plist
 bad=0
 while IFS= read -r f; do
     case $(file -b "$f") in *Mach-O*) ;; *) continue ;; esac
     case $(lipo -archs "$f") in *x86_64*) ;; *) echo "  not x86_64: ${f#"$resources"/}"; bad=1 ;; esac
+    needs=$(otool -arch x86_64 -l "$f" | awk '/LC_BUILD_VERSION/ {b = 1} /LC_VERSION_MIN_MACOSX/ {v = 1} b && $1 == "minos" || v && $1 == "version" {print $2; exit}')
+    if [ "$(printf '%s\n' "$needs" "$oldest" | sort -V | tail -n 1)" != "$oldest" ]; then echo "  needs macOS $needs: ${f#"$resources"/}"; bad=1; fi
     if [ -z "${CI:-}" ] && grep -qF "$HOME" "$f"; then echo "  has a path of this machine: ${f#"$resources"/}"; bad=1; fi
     while IFS= read -r dep; do
         case $dep in

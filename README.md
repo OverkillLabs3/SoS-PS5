@@ -182,7 +182,7 @@ The glibc of the machine that builds the libraries is the oldest one the AppImag
 
 The workflow **Linux and macOS packages** (`.github/workflows/packages.yml`) builds the AppImage and the disk image on GitHub's
 machines, without any game files. It runs for branches called `test-...` and by hand; the packages are attached to the run. A tag
-`v*` puts them into a draft release.
+`sos-v*` puts them into a draft release.
 
 ### Two settings worth knowing
 

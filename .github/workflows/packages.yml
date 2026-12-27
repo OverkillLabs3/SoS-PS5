@@ -1,11 +1,11 @@
 name: Linux and macOS packages
 
-# Builds both packages from source. No game files are needed or used. A tag v* also makes a draft release with them, which is
+# Builds both packages from source. No game files are needed or used. A tag sos-v* also makes a draft release with them, which is
 # published by hand together with the Windows package.
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    tags: ['v*', 'sos-v*']
     branches: ['test-**']
 
 permissions:
@@ -39,8 +39,11 @@ jobs:
             libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libdrm-dev libgbm-dev libgl-dev libegl-dev
 
-      - name: Test the preparation tool
-        run: python3 -m unittest discover -s tests
+      - name: Test the preparation tool and the updater
+        env: { CXX: g++-15 }
+        run: |
+          python3 -m unittest discover -s tests
+          python3 launcher/shell/posix/tests/updater_test.py -v
 
       - name: Build
         env: { CC: gcc-15, CXX: g++-15 }
@@ -61,7 +64,7 @@ jobs:
 
       - name: Package
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; else version=dev-${GITHUB_SHA::7}; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME##*v}; else version=dev-${GITHUB_SHA::7}; fi
           bash tools/package-appimage.sh --version "$version" --build build --launcher build/launcher/launcher --out release
 
       # Runners have no FUSE, so the image is unpacked instead of mounted.
@@ -105,8 +108,10 @@ jobs:
           uname -m; sw_vers -productVersion; xcodebuild -version
           clang --version | head -1; cmake --version | head -1; ninja --version; python3 --version
 
-      - name: Test the preparation tool
-        run: python3 -m unittest discover -s tests
+      - name: Test the preparation tool and the updater
+        run: |
+          python3 -m unittest discover -s tests
+          python3 launcher/shell/posix/tests/updater_test.py -v
 
       - name: Fetch Vulkan and SDL 3
         run: |
@@ -130,7 +135,7 @@ jobs:
 
       - name: Package
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; else version=dev-${GITHUB_SHA::7}; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME##*v}; else version=dev-${GITHUB_SHA::7}; fi
           SOS_VULKAN_DIR=$PWD/build/vulkan SOS_SDL3_LIBRARY=$PWD/build/sdl3/libSDL3.0.dylib SOS_SDL3_INCLUDE=$PWD/build/sdl3/include \
             bash packaging/macos/package.sh "$version"
 
