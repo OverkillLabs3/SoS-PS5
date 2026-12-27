@@ -21,6 +21,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#endif
 #if defined(__linux__)
 #include <fstream>
 #include <string>
@@ -44,6 +48,7 @@ int APS5_VABI sceKernelClearVirtualRangeName(const void*, std::uint64_t);
 int APS5_VABI sceKernelAllocateDirectMemory(std::int64_t, std::int64_t, std::size_t, std::size_t, int, std::int64_t*);
 int APS5_VABI sceKernelMapDirectMemory(void**, std::size_t, int, int, std::int64_t, std::size_t);
 int APS5_VABI sceKernelReleaseDirectMemory(std::int64_t, std::size_t);
+int APS5_VABI sceKernelCheckedReleaseDirectMemory(std::int64_t, std::size_t);
 int APS5_VABI sceKernelReserveVirtualRange(void**, std::size_t, int, std::size_t);
 int APS5_VABI sceKernelMemoryPoolReserve(void*, std::size_t, std::size_t, int, void**);
 int APS5_VABI sceKernelOpen(const char*, int, std::uint16_t);
@@ -161,6 +166,61 @@ static void CheckDirectMemoryFollowsPhysicalPages() {
     Require(sceKernelMunmap(fresh, page * 2) == 0);
     Require(sceKernelMunmap(filler, page * 2) == 0);
     Require(sceKernelReleaseDirectMemory(again, page * 2) == 0);
+}
+
+static void CheckReservationHoldsNoMemory() {
+    constexpr std::size_t page = 0x4000;
+    void* heap = nullptr;
+    Require(sceKernelReserveVirtualRange(&heap, page * 4, 0, 0) == 0);
+    auto* bytes = static_cast<unsigned char*>(heap);
+    VirtualQueryInfo info{};
+    Require(sceKernelVirtualQuery(heap, 0, &info, sizeof(info)) == 0);
+    Require(!info.is_committed && !info.is_direct && !info.is_flexible);
+    Require(info.start == reinterpret_cast<std::uintptr_t>(heap) && info.end == info.start + page * 4);
+    std::int64_t phys = 0;
+    Require(sceKernelAllocateDirectMemory(0, 0x7fffffffffll, page * 2, 0, 0, &phys) == 0);
+    void* fixed = heap;
+    Require(sceKernelMapDirectMemory(&fixed, page * 2, 3, 0x10, phys, 0) == 0 && fixed == heap);
+    bytes[page] = 7;
+    Require(sceKernelVirtualQuery(heap, 0, &info, sizeof(info)) == 0 && info.is_committed && info.is_direct && info.offset == static_cast<std::uint64_t>(phys));
+    Require(sceKernelVirtualQuery(bytes + page * 2, 0, &info, sizeof(info)) == 0 && !info.is_committed);
+    void* again = heap;
+    Require(sceKernelReserveVirtualRange(&again, page * 2, 0x10, 0) == 0 && again == heap);
+    Require(sceKernelVirtualQuery(heap, 0, &info, sizeof(info)) == 0 && !info.is_committed && !info.is_direct);
+    Require(sceKernelCheckedReleaseDirectMemory(phys, page * 2) == 0);
+    Require(sceKernelMunmap(heap, page * 4) == 0);
+}
+
+static std::size_t CommittedBytes() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{};
+    Require(GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)) != 0);
+    return counters.PagefileUsage;
+#else
+    return 0;
+#endif
+}
+
+static void CheckCheckedRelease() {
+    constexpr std::size_t page = 0x4000;
+    constexpr std::size_t bytes = 64u << 20;
+    constexpr int noEntry = static_cast<int>(0x80020002);
+    std::size_t before = 0;
+    for (int round = 0; round < 6; ++round) {
+        std::int64_t phys = 0;
+        Require(sceKernelAllocateDirectMemory(0, 0x7fffffffffll, bytes, 0, 0, &phys) == 0);
+        void* view = nullptr;
+        Require(sceKernelMapDirectMemory(&view, bytes, 3, 0, phys, 0) == 0);
+        std::memset(view, 1, bytes);
+        if (round % 2 == 0) Require(sceKernelMunmap(view, bytes) == 0);
+        Require(sceKernelCheckedReleaseDirectMemory(phys + 1, page) != 0);
+        Require(sceKernelCheckedReleaseDirectMemory(phys, bytes) == 0);
+        Require(sceKernelCheckedReleaseDirectMemory(phys, bytes) == noEntry);
+        VirtualQueryInfo info{};
+        Require(sceKernelVirtualQuery(view, 0, &info, sizeof(info)) != 0 || !info.is_direct);
+        if (round == 0) before = CommittedBytes();
+    }
+    Require(CommittedBytes() < before + bytes);
 }
 
 static void CheckFixedVirtualReservation() {
@@ -560,6 +620,8 @@ int main() {
     CheckInternalNamedFlexibleMapping();
     CheckDirectMemoryFollowsPhysicalPages();
     CheckFixedVirtualReservation();
+    CheckCheckedRelease();
+    CheckReservationHoldsNoMemory();
     CheckSharedDirectMemoryLifecycle();
     CheckHeapAfterMappingReuse();
     CheckSharedWriteTracking();

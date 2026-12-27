@@ -3,6 +3,7 @@
 #include "prx/libSceAgcDriver/Execution/include/Driver/Synchronization/SynchronizationStatistics.hpp"
 #include "prx/libSceAgcDriver/Execution/include/GuestMemory.hpp"
 #include <cstdlib>
+#include <cstring>
 
 namespace AgcDriver::DriverDetail {
 
@@ -87,6 +88,61 @@ std::uint64_t Driver::batchCap() {
     return value;
 }
 
+std::vector<DeferredLabel>& labelsBehindDraws() {
+    static thread_local std::vector<DeferredLabel> labels;
+    return labels;
+}
+
+// Unity surrounds every pass with "write 0, release 1, wait for 1". Stopping the worker for each of
+// them until the draw backend is empty cost a third of its time, so the store joins the backend's
+// queue instead: it is recorded after the draws before it and before the draws after it.
+bool Driver::queueLabelBehindDraws(std::uint32_t queue, std::span<const std::uint32_t> packet) {
+    static const bool enabled = std::getenv("APS5_NO_LABELS_BEHIND_DRAWS") == nullptr && std::getenv("APS5_DRAIN_ALL") == nullptr;
+    const auto opcode = (packet[0] >> 8u) & 0xffu;
+    if (!enabled || !DeferLabels() || !deferredLabels().labels.empty()) return false;
+    if (opcode == 0x49 && ((packet[2] >> 24u) & 7u) != 0) return false;
+    const auto store = Pm4::DecodeLabelWrite(packet);
+    if (!store) return false;
+    const auto bytes = store->Bytes();
+    if (bytes.empty() || bytes.size() > DeferredLabel::Capacity || bytes.size() % 4 != 0 || store->address % 4 != 0) return false;
+    DeferredLabel label{};
+    label.address = store->address;
+    label.size = bytes.size();
+    std::memcpy(label.bytes.data(), bytes.data(), bytes.size());
+    labelsBehindDraws().push_back(label);
+    ++queuedLabels;
+    drawBackend(queue).Submit([this, label, queue] {
+        try {
+            GuestMemory::TagGpuLockSite(GuestMemory::GpuLockSite::Label);
+            std::lock_guard gpuLock(GuestMemory::GpuMutex());
+            const auto localDevice = device.Load();
+            auto& deferred = deferredLabels();
+            if (deferred.labels.empty()) deferred.since = std::chrono::steady_clock::now();
+            deferred.labels.push_back(label);
+            recordDeferredLabels(localDevice.get(), queue);
+        } catch (const std::exception& error) {
+            reportSkip("label", error.what());
+        }
+    });
+    return true;
+}
+
+// The last queued store to the awaited address decides, as it would on the queue itself.
+bool Driver::waitsForLabelBehindDraws(std::span<const std::uint32_t> packet) {
+    const auto& labels = labelsBehindDraws();
+    if (labels.empty() || packet.size() < 7) return false;
+    const std::uint64_t address = packet[2] | (static_cast<std::uint64_t>(packet[3]) << 32u);
+    const auto bytes = Pm4::WaitAwaitedBytes(packet);
+    for (auto label = labels.rbegin(); label != labels.rend(); ++label) {
+        if (label->address >= address + bytes || address >= label->address + label->size) continue;
+        if (address < label->address || address + bytes > label->address + label->size) return false;
+        std::uint64_t value = 0;
+        std::memcpy(&value, label->bytes.data() + (address - label->address), bytes);
+        return Pm4::WaitComparesValue(packet, value);
+    }
+    return false;
+}
+
 void Driver::recordDeferredLabels(VulkanDevice* localDevice, std::uint32_t queue) {
     auto& deferred = deferredLabels();
     if (deferred.labels.empty()) return;
@@ -150,6 +206,7 @@ bool Driver::recordLabelsForPacket(VulkanDevice* localDevice, std::uint32_t queu
 }
 
 void Driver::recordQueuedLabelsBeforeRead(std::uint32_t queue) {
+    if (!labelsBehindDraws().empty()) drainDraws();
     if (deferredLabels().labels.empty()) return;
     GuestMemory::TagGpuLockSite(GuestMemory::GpuLockSite::Label);
     std::lock_guard gpuLock(GuestMemory::GpuMutex());
@@ -158,6 +215,15 @@ void Driver::recordQueuedLabelsBeforeRead(std::uint32_t queue) {
 }
 
 bool Driver::recordQueuedLabelsAfterCapture(std::uint32_t queue, std::span<const ShaderRecompiler::MemoryRegion> regions) {
+    for (const auto& label : labelsBehindDraws()) {
+        for (const auto& region : regions) {
+            if (label.address < region.guestAddress + region.bytes.size() && region.guestAddress < label.address + label.size) {
+                drainDraws();
+                ++captureRetries;
+                return true;
+            }
+        }
+    }
     const auto& labels = deferredLabels().labels;
     if (labels.empty()) return false;
     for (const auto& label : labels) {

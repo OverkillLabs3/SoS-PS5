@@ -30,6 +30,7 @@ static_assert(sizeof(procmap_query) == 104);
 #include "prx/libc/include/GuestWriteWatch.hpp"
 #include <mutex>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <atomic>
 #include <unordered_map>
@@ -1745,6 +1746,46 @@ bool EqualsCommittedUnsynced(std::uint64_t address, std::span<const std::byte> b
         if (std::memcmp(reinterpret_cast<const void*>(begin), bytes.data() + (begin - address), static_cast<std::size_t>(end - begin)) != 0) return false;
     }
     return true;
+}
+
+Fingerprint FingerprintOf(std::span<const std::byte> bytes) {
+    // Eight independent lanes, so that memory and not the arithmetic sets the speed.
+    constexpr std::uint64_t first = 0x9e3779b97f4a7c15ull, second = 0xc2b2ae3d27d4eb4full;
+    std::array<std::uint64_t, 8> lanes{};
+    for (std::size_t lane = 0; lane < lanes.size(); ++lane) lanes[lane] = (lane + 1) * second ^ bytes.size();
+    const auto stripe = [&lanes](const std::byte* data) {
+        std::array<std::uint64_t, 8> words;
+        std::memcpy(words.data(), data, sizeof(words));
+        for (std::size_t lane = 0; lane < lanes.size(); ++lane) {
+            const auto mixed = (lanes[lane] ^ words[lane]) * first;
+            lanes[lane] = mixed ^ (mixed >> 29u);
+        }
+    };
+    std::size_t offset = 0;
+    for (; offset + 64 <= bytes.size(); offset += 64) stripe(bytes.data() + offset);
+    if (offset < bytes.size()) {
+        std::array<std::byte, 64> rest{};
+        std::memcpy(rest.data(), bytes.data() + offset, bytes.size() - offset);
+        stripe(rest.data());
+    }
+    Fingerprint result{first, second};
+    for (const auto lane : lanes) {
+        result.low = (std::rotl(result.low, 23) ^ lane) * second;
+        result.low ^= result.low >> 32u;
+        result.high = (std::rotl(result.high, 41) + lane) * first;
+        result.high ^= result.high >> 31u;
+    }
+    return result;
+}
+
+Fingerprint FingerprintCommitted(std::uint64_t address, std::size_t bytes) {
+    if (bytes == 0) return FingerprintOf({});
+    FlushGpuWrites(address, bytes);
+    const TimedAccess timed(CounterCompare, bytes);
+    if (Accessible(reinterpret_cast<const void*>(address), bytes)) return FingerprintOf({reinterpret_cast<const std::byte*>(address), bytes});
+    std::vector<std::byte> copy(bytes);
+    for (const auto& [begin, end] : CommittedRanges(address, bytes)) std::memcpy(copy.data() + (begin - address), reinterpret_cast<const void*>(begin), static_cast<std::size_t>(end - begin));
+    return FingerprintOf(copy);
 }
 
 Compare CompareMapped(std::uint64_t address, std::span<const std::byte> bytes) {

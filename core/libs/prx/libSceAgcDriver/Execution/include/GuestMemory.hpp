@@ -31,6 +31,15 @@ bool EqualsCommitted(std::uint64_t address, std::span<const std::byte> bytes);
 
 bool EqualsCommittedUnsynced(std::uint64_t address, std::span<const std::byte> bytes);
 
+// Stands in for a copy of the bytes where only a later change has to be noticed.
+struct Fingerprint {
+    std::uint64_t low = 0, high = 0;
+    bool operator==(const Fingerprint&) const = default;
+};
+Fingerprint FingerprintOf(std::span<const std::byte> bytes);
+// Of the bytes ReadCommitted returns.
+Fingerprint FingerprintCommitted(std::uint64_t address, std::size_t bytes);
+
 enum class Compare : std::uint8_t { Equal, Differs, Unmapped };
 Compare CompareMapped(std::uint64_t address, std::span<const std::byte> bytes);
 

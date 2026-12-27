@@ -198,6 +198,8 @@ private:
     static std::uint64_t& epochSequence();
     static bool asyncDraws();
     static DrawBackend& drawBackend(std::uint32_t queue);
+    bool queueLabelBehindDraws(std::uint32_t queue, std::span<const std::uint32_t> packet);
+    static bool waitsForLabelBehindDraws(std::span<const std::uint32_t> packet);
     static void drainDraws();
     static void releaseDrawBackend();
     static bool drawsPending();
@@ -226,6 +228,7 @@ private:
     void tolerate(const char* kind, TWork&& work);
     void execute(const Submission& submission);
     void markCompleted(std::uint64_t serial);
+    void completeBehindDraws(std::uint32_t id, Submission&& finished);
     static const std::atomic<std::uint64_t>*& workerQueued();
     void reapCompletionLabels();
     void run(std::uint32_t id) noexcept;

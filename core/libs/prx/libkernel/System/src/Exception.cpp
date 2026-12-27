@@ -41,7 +41,6 @@ struct alignas(64) ExceptionFrame {
     void* mcontext;
     char mcontextStorage[0x400];
 };
-struct NtAlert { using Fn = LONG (NTAPI *)(HANDLE); };
 bool IsGuestAddress(DWORD64 address) {
     HMODULE module = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(address), &module) || !module) return false;
@@ -51,11 +50,12 @@ bool IsGuestAddress(DWORD64 address) {
     const std::wstring path(name);
     return path.find(L".guest.prx") != std::wstring::npos;
 }
-void NudgeThread(Pthread thread) {
-    static const auto alertById = reinterpret_cast<LONG (NTAPI *)(ULONG_PTR)>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtAlertThreadByThreadId"));
-    if (alertById) alertById(GetThreadId(static_cast<HANDLE>(thread->nativeHandle)));
+// Between a page fault and its handler a thread's context is not whole: registers read from it are stale, and those
+// written to it are dropped. Windows reports that state when it is asked to; such a thread has to run on first.
+constexpr DWORD ContextExceptionActive = 0x08000000, ContextServiceActive = 0x10000000, ContextExceptionRequest = 0x40000000, ContextExceptionReporting = 0x80000000;
+bool IsContextWhole(const CONTEXT& context) {
+    return (context.ContextFlags & ContextExceptionReporting) == 0 || (context.ContextFlags & (ContextExceptionActive | ContextServiceActive)) == 0;
 }
-
 unsigned XMaskLow() {
     unsigned a = 1, b = 0, c = 0, d = 0;
     __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
@@ -274,7 +274,7 @@ int APS5_VABI sceKernelRaiseException(Pthread thread, int signum) {
         if (attempt >= 4096 && std::chrono::steady_clock::now() >= giveUpAt) break;
         if (SuspendThread(native) == static_cast<DWORD>(-1)) return static_cast<int>(0x80020003);
         context = {};
-        context.ContextFlags = CONTEXT_ALL;
+        context.ContextFlags = CONTEXT_ALL | ContextExceptionRequest;
         const bool readable = GetThreadContext(native, &context) != 0;
 
         thread->pendingException.store(signum);
@@ -283,7 +283,7 @@ int APS5_VABI sceKernelRaiseException(Pthread thread, int signum) {
             break;
         }
         thread->pendingException.store(0);
-        if (readable && IsGuestAddress(context.Rip)) {
+        if (readable && IsContextWhole(context) && IsGuestAddress(context.Rip)) {
             interrupted = true;
             break;
         }
@@ -331,6 +331,7 @@ int APS5_VABI sceKernelRaiseException(Pthread thread, int signum) {
     auto* frame = reinterpret_cast<ExceptionFrame*>(top);
     std::memset(&frame->context, 0, sizeof(*frame) - offsetof(ExceptionFrame, context));
     std::memset(frame->xstate, 0, 576);
+    context.ContextFlags = CONTEXT_ALL;
     frame->context = context;
     frame->signum = signum;
     frame->mcontext = frame->mcontextStorage;
@@ -343,7 +344,6 @@ int APS5_VABI sceKernelRaiseException(Pthread thread, int signum) {
     const bool ok = SetThreadContext(native, &redirected) != 0;
     ResumeThread(native);
 
-    if (ok) NudgeThread(thread);
     const unsigned injections = gcedInjected.fetch_add(1) + 1;
     if ((injections & 63) == 1)
         aps5::LogErr("[gced] inj n=%u h=%u skip=%u\n", injections, gcedHanded.load(), gcedSkipped.load());

@@ -518,6 +518,32 @@ void RecordProtection(const void* addr, size_t len, int prot) {
     if (prot >= 0) g_protections.emplace(start, ProtectedRange{start + len, prot});
 }
 
+// Address space the game reserved but has not mapped. It holds no memory, and a query must say so:
+// the game takes "committed" as a sign that it does not have to provide memory, and then neither
+// tracks nor releases it (the memory growth of issue 19).
+std::map<std::uintptr_t, std::uintptr_t> g_reserved;
+
+void ClearReserved(const void* addr, size_t len) {
+    const auto start = reinterpret_cast<std::uintptr_t>(addr);
+    const auto end = start + len;
+    std::lock_guard lock(g_protectionLock);
+    auto it = g_reserved.lower_bound(start);
+    if (it != g_reserved.begin() && std::prev(it)->second > start) --it;
+    while (it != g_reserved.end() && it->first < end) {
+        const auto [first, last] = *it;
+        it = g_reserved.erase(it);
+        if (first < start) g_reserved.emplace(first, start);
+        if (last > end) it = g_reserved.emplace(end, last).first;
+    }
+}
+
+void MarkReserved(const void* addr, size_t len) {
+    ClearReserved(addr, len);
+    const auto start = reinterpret_cast<std::uintptr_t>(addr);
+    std::lock_guard lock(g_protectionLock);
+    g_reserved.emplace(start, start + len);
+}
+
 void* MapAligned(void* addr, size_t len, int prot, int flags, size_t alignment) {
     void* mapped = MapPlaced(addr, len, prot, flags, alignment);
 #if defined(__linux__)
@@ -543,6 +569,7 @@ int DoMapDirect(void** addr, size_t len, int prot, int flags, int64_t physStart,
     }
     GuestAllocations::Mutation mutation;
     if (RemapFixedIntoRegistered(mutation, *addr, len, prot, flags, physStart)) {
+        ClearReserved(*addr, len);
         RecordProtection(*addr, len, prot);
         return 0;
     }
@@ -569,6 +596,7 @@ int DoMapAnon(void** addr, size_t len, int prot, int flags) {
     if (len == 0 || (len & (PS5_PAGE_SIZE - 1)) != 0) return SCE_KERNEL_ERROR_EINVAL;
     GuestAllocations::Mutation mutation;
     if (RemapFixedIntoRegistered(mutation, *addr, len, prot, flags)) {
+        ClearReserved(*addr, len);
         RecordProtection(*addr, len, prot);
         return 0;
     }
@@ -612,6 +640,7 @@ int DoMprotect(const void* addr, size_t len, int prot) {
         if (mprotect(const_cast<void*>(pointer), bytes, nativeProtection) != 0) throw std::system_error(errno, std::generic_category(), "mprotect failed");
     });
     RecordProtection(pointer, bytes, prot);
+    if (prot != 0) ClearReserved(pointer, bytes);
     return 0;
 }
 
@@ -632,16 +661,36 @@ int DoMunmap(void* addr, size_t len) {
 #endif
     });
     RecordProtection(addr, len, -1);
+    ClearReserved(addr, len);
     return 0;
 }
 
-int DoReserveVirtual(void** addr, size_t len, int flags, size_t alignment) {
+int DoReserveVirtual(void** addr, size_t len, int flags, size_t alignment, bool pooled) {
     ValidateOutput(addr);
     if (len == 0 || (len & (PS5_PAGE_SIZE - 1)) != 0) return SCE_KERNEL_ERROR_EINVAL;
     GuestAllocations::Mutation mutation;
 
-    static const bool usable = std::getenv("APS5_NO_RESERVE_RW") == nullptr;
+    // A pool is committed page by page through its own calls, which expect usable memory here.
+    const bool usable = pooled;
     bool fixed = *addr != nullptr && (flags & GuestMapFixedFlag) != 0;
+    constexpr int GuestMapNoOverwrite = 0x80;
+    if (fixed && !pooled && (flags & GuestMapNoOverwrite) == 0 && mutation.Covers(*addr, len)) {
+        // Reserving over a mapping replaces it: this is how the game gives heap memory back.
+        const auto address = reinterpret_cast<std::uintptr_t>(*addr);
+        mutation.Protect(*addr, len, false, false, [&] {
+            std::lock_guard lock(g_directLock);
+            EraseMappings(address, address + len);
+#ifdef _WIN32
+            GuestArena::GuestArenaReset_nid_postfix(*addr, len);
+#else
+            if (::mmap(*addr, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) throw std::system_error(errno, std::generic_category(), "reserve over a mapping");
+#endif
+        });
+        RecordProtection(*addr, len, -1);
+        MarkReserved(*addr, len);
+        Trace("reserve %p+0x%zx replaces the mapping there", *addr, len);
+        return 0;
+    }
     if (fixed) {
 
         try {
@@ -660,6 +709,7 @@ int DoReserveVirtual(void** addr, size_t len, int flags, size_t alignment) {
         throw;
     }
     *addr = mapped;
+    if (!pooled) MarkReserved(mapped, len);
     Trace("reserve %p+0x%zx flags=0x%x align=0x%zx", mapped, len, flags, alignment);
     return 0;
 }
@@ -683,6 +733,44 @@ void ForgetDirectMemory(int64_t start, size_t len) {
     ValidatePhysicalRange(first, len);
     g_physPages.erase(g_physPages.lower_bound(first), g_physPages.lower_bound(first + len));
     Trace("release physical 0x%llx+0x%zx", static_cast<unsigned long long>(first), len);
+}
+
+bool GuestReservation(uintptr_t addr, bool findNext, uintptr_t* start, uintptr_t* end) {
+    std::lock_guard lock(g_protectionLock);
+    auto it = g_reserved.upper_bound(addr);
+    if (it != g_reserved.begin() && std::prev(it)->second > addr) --it;
+    else if (!findNext || it == g_reserved.end()) return false;
+    *start = it->first;
+    *end = it->second;
+    return true;
+}
+
+bool DirectMemoryAllocated(int64_t start, size_t len) {
+    std::lock_guard lock(g_directLock);
+    const auto first = static_cast<std::uint64_t>(start);
+    const auto pages = std::distance(g_physPages.lower_bound(first), g_physPages.lower_bound(first + len));
+    return static_cast<std::size_t>(pages) == len / PS5_PAGE_SIZE;
+}
+
+// The console removes every mapping of a released range. A view that stays mapped here keeps the
+// whole backing section, and its memory, alive.
+void UnmapDirectMemoryRange(int64_t start, size_t len) {
+    const auto first = static_cast<std::uint64_t>(start);
+    const auto last = first + len;
+    std::vector<std::pair<std::uintptr_t, std::size_t>> views;
+    {
+        std::lock_guard lock(g_directLock);
+        for (const auto& [address, mapping] : g_directMappings) {
+            const auto mappingLast = mapping.phys + (mapping.end - address);
+            const auto from = std::max(first, mapping.phys);
+            const auto to = std::min(last, mappingLast);
+            if (from < to) views.emplace_back(address + (from - mapping.phys), to - from);
+        }
+    }
+    for (const auto& [address, bytes] : views) {
+        Trace("release unmaps %p+0x%zx", reinterpret_cast<void*>(address), bytes);
+        DoMunmap(reinterpret_cast<void*>(address), bytes);
+    }
 }
 
 bool GuestProtection(uintptr_t addr, int* prot) {

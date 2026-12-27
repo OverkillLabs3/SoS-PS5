@@ -220,6 +220,7 @@ int APS5_VABI sceKernelMunmap(uint64_t vaddr, size_t len) {
 
 int APS5_VABI sceKernelReleaseDirectMemory(int64_t start, size_t len) {
  if (start < 0 || len == 0) return SCE_KERNEL_ERROR_EINVAL;
+ UnmapDirectMemoryRange(start, len);
  DirectMemoryFree(start, len);
  return 0;
 }
@@ -254,6 +255,14 @@ int APS5_VABI sceKernelVirtualQuery(const void* addr, int flags, VirtualQueryInf
   const auto end = begin + range->allocationBytes;
   if (address >= begin && address < end) { best = range.get(); break; }
   if ((flags & findNext) != 0 && begin > address && (best == nullptr || begin < best->allocationAddress)) best = range.get();
+ }
+ std::uintptr_t reservedStart = 0;
+ std::uintptr_t reservedEnd = 0;
+ if (GuestReservation(address, (flags & findNext) != 0, &reservedStart, &reservedEnd) && (address >= reservedStart || best == nullptr || (address < best->allocationAddress && reservedStart < best->allocationAddress))) {
+  info->start = reservedStart;
+  info->end = reservedEnd;
+  TraceQuery("reserved", address, flags, info, 0);
+  return 0;
  }
  if (best != nullptr) {
   info->start = best->allocationAddress;
@@ -316,9 +325,12 @@ int APS5_VABI sceKernelVirtualQuery(const void* addr, int flags, VirtualQueryInf
 }
 
 int APS5_VABI sceKernelCheckedReleaseDirectMemory(int64_t start, size_t len) {
- (void)start;
- (void)len;
- NotImplemented_nid_no_patch(__func__);
+ if (start < 0 || (static_cast<uint64_t>(start) & (PS5_PAGE_SIZE - 1)) != 0 || (len & (PS5_PAGE_SIZE - 1)) != 0) return SCE_KERNEL_ERROR_EINVAL;
+ if (len == 0) return 0;
+ if (static_cast<uint64_t>(start) >= DIRECT_MEMORY_SIZE || len > DIRECT_MEMORY_SIZE - static_cast<uint64_t>(start)) return SCE_KERNEL_ERROR_ENOENT;
+ if (!DirectMemoryAllocated(start, len)) return SCE_KERNEL_ERROR_ENOENT;
+ UnmapDirectMemoryRange(start, len);
+ DirectMemoryFree(start, len);
  return 0;
 }
 

@@ -443,7 +443,6 @@ void VideoOutDriver::processFlip(FlipRequest& req) {
     }
     timing.Mark("present");
     window.UpdateTitle();
-    overlay.SetFramesPerSecond(window.FramesPerSecond());
     timing.Mark("window_title");
     std::lock_guard lock(req.cfg->mutex);
     timing.Mark("completion_mutex_wait");

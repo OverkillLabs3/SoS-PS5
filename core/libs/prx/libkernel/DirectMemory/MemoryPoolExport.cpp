@@ -123,7 +123,7 @@ int APS5_VABI sceKernelMemoryPoolReserve(void* addr_in, size_t len, size_t align
   return SCE_KERNEL_ERROR_EINVAL;
  }
  *addr_out = addr_in;
- return Guarded([&] { return DoReserveVirtual(addr_out, len, flags, alignment); });
+ return Guarded([&] { return DoReserveVirtual(addr_out, len, flags, alignment, true); });
 }
 
 }

@@ -54,7 +54,7 @@ public:
 
     std::thread::id ThreadId() const { return thread.get_id(); }
 
-    static constexpr std::size_t Capacity = 48;
+    static constexpr std::size_t Capacity = 128;
 
 private:
     void run() {

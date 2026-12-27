@@ -17,4 +17,5 @@ foreach ($name in "libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"
     Copy-Item "$bin\$name" "$out\libs"
 }
 Copy-Item "$repo\LICENSE" $out
+& "$repo\launcher\shell\publish.ps1" -Out $out -Version $Version
 Write-Output $out

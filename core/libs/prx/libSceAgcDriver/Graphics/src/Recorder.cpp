@@ -1,6 +1,7 @@
 #include "prx/libSceAgcDriver/Execution/include/CaptureTrace.hpp"
 #include "prx/common/StderrLog.hpp"
 #include "prx/libc/include/HostThreadLocal.hpp"
+#include "prx/libSceAgcDriver/Graphics/include/BufferPool.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/Recorder.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/Resources.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/Texture.hpp"
@@ -805,7 +806,10 @@ void FlushForAccess(std::uint64_t address, std::size_t bytes) {
         if (DrawProfiled()) hookLocks.fetch_add(1, std::memory_order_relaxed);
         GuestMemory::TagGpuLockSite(GuestMemory::GpuLockSite::Hook);
         std::lock_guard gpu(GuestMemory::GpuMutex());
-        if (auto* recorder = Recorder::Active(); recorder != nullptr && recorder->PendingWriteOverlaps(address, bytes)) {
+        // Shader constants in a command buffer share their last bytes with the label behind them. The GPU orders a
+        // label against nothing but the packets that wait for it, so an upload does not wait either.
+        const auto labelOnly = [&](const Recorder& recorder) { return GuestMemory::CurrentReadSite() == GuestMemory::ReadSite::BufferUpload && recorder.OnlyLabelsPending(address, bytes); };
+        if (auto* recorder = Recorder::Active(); recorder != nullptr && recorder->PendingWriteOverlaps(address, bytes) && !labelOnly(*recorder)) {
             const HookSyncScope attribution(*recorder, address, bytes);
             Recorder::CountSync(1);
 
@@ -1758,7 +1762,7 @@ std::size_t SnapshotPool(Recorder::SnapshotUse use) {
 
 void Recorder::eraseDrawSnapshot(std::map<DrawSnapshotKey, DrawSnapshot>::iterator entry) {
     auto& pool = drawSnapshotPools[SnapshotPool(std::get<1>(entry->first))];
-    pool.bytes -= std::get<2>(entry->first);
+    pool.bytes -= BufferPool::Capacity(std::get<2>(entry->first));
     pool.recency.erase(entry->second.recent);
     drawSnapshots.erase(entry);
 }
@@ -1777,6 +1781,7 @@ std::shared_ptr<Buffer> Recorder::ReusableDrawSnapshot(std::uint64_t address, st
     }
     auto& recency = drawSnapshotPools[SnapshotPool(use)].recency;
     recency.splice(recency.end(), recency, found->second.recent);
+    found->second.used = std::chrono::steady_clock::now();
     if (derived != nullptr) *derived = found->second.derived;
     return found->second.buffer;
 }
@@ -1786,13 +1791,20 @@ void Recorder::KeepDrawSnapshot(std::uint64_t address, std::size_t bytes, std::u
     const auto budget = storage ? DrawSnapshotBudget : DrawInputBudget;
     const auto maxEntries = storage ? DrawSnapshotEntries : DrawInputEntries;
     auto& pool = drawSnapshotPools[SnapshotPool(use)];
-    if (generation == 0 || bytes > budget) return;
+    // The memory a buffer takes, which is more than was asked for.
+    const auto size = BufferPool::Capacity(bytes);
+    if (generation == 0 || size > budget) return;
     if (use == SnapshotUse::Vertex) {
         for (auto it = drawSnapshots.lower_bound({address, use, 0}); it != drawSnapshots.end() && std::get<0>(it->first) == address && std::get<1>(it->first) == use && std::get<2>(it->first) <= bytes;) eraseDrawSnapshot(it++);
     } else if (const auto found = drawSnapshots.find({address, use, bytes}); found != drawSnapshots.end()) {
         eraseDrawSnapshot(found);
     }
-    while (!pool.recency.empty() && (pool.bytes + bytes > budget || pool.recency.size() >= maxEntries)) eraseDrawSnapshot(drawSnapshots.find(pool.recency.front()));
+    const auto expired = std::chrono::steady_clock::now() - DrawSnapshotLife;
+    while (!pool.recency.empty()) {
+        const auto oldest = drawSnapshots.find(pool.recency.front());
+        if (pool.bytes + size <= budget && pool.recency.size() < maxEntries && oldest->second.used >= expired) break;
+        eraseDrawSnapshot(oldest);
+    }
     const DrawSnapshotKey key{address, use, bytes};
     pool.recency.push_back(key);
     try {
@@ -1801,7 +1813,7 @@ void Recorder::KeepDrawSnapshot(std::uint64_t address, std::size_t bytes, std::u
         pool.recency.pop_back();
         throw;
     }
-    pool.bytes += bytes;
+    pool.bytes += size;
 }
 
 void Recorder::OnComplete(std::function<void()> action) {
@@ -1818,6 +1830,7 @@ bool Recorder::noteWrite(std::uint64_t address, std::size_t bytes, bool ownLabel
     const auto end = address + bytes;
     open->writes.emplace_back(address, end);
     open->writeNotes.push_back(++writeNoteCount);
+    open->writeIsLabel.push_back(ownLabel);
     if (!ownLabel) markOverwritten(address, end);
 
     if (activeRecorder == this) writeGeneration.fetch_add(1, std::memory_order_release);
@@ -1840,6 +1853,7 @@ void Recorder::noteWriteOn(Batch& batch, std::uint64_t address, std::size_t byte
 
     batch.writes.emplace_back(address, address + bytes);
     batch.writeNotes.push_back(++writeNoteCount);
+    batch.writeIsLabel.push_back(ownLabel);
     if (!ownLabel) markOverwritten(address, address + bytes);
     if (activeRecorder == this) writeGeneration.fetch_add(1, std::memory_order_release);
     if (!SnapshotCovers(address, address + bytes)) publishPendingWrites();
@@ -1906,6 +1920,23 @@ bool Recorder::PendingWriteOverlaps(std::uint64_t address, std::size_t bytes) co
         if (overlaps(*batch, address, end)) return true;
     }
     return false;
+}
+
+bool Recorder::OnlyLabelsPending(std::uint64_t address, std::size_t bytes) const {
+    const auto end = address + bytes;
+    bool label = false;
+    const auto others = [&](const Batch& batch) {
+        if (batch.writeIsLabel.size() != batch.writes.size()) return true;
+        for (std::size_t i = 0; i < batch.writes.size(); ++i) {
+            if (address >= batch.writes[i].second || batch.writes[i].first >= end) continue;
+            if (batch.writeIsLabel[i] == 0) return true;
+            label = true;
+        }
+        return false;
+    };
+    if (open != nullptr && others(*open)) return false;
+    for (const auto& batch : inFlight) if (others(*batch)) return false;
+    return label;
 }
 
 bool Recorder::OpenWriteOverlaps(std::uint64_t address, std::size_t bytes) const {

@@ -57,6 +57,25 @@ set_target_properties(libc PROPERTIES
         ARCHIVE_OUTPUT_DIRECTORY ${IMPLIB_DIR}
 )
 
+if(WIN32)
+    # The heap of the compatibility layer, see hostheap/HostHeap.cpp.
+    enable_language(C)
+    set(MIMALLOC_DIR ${CMAKE_SOURCE_DIR}/3rdparty/mimalloc)
+    add_library(hostheap SHARED EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/hostheap/HostHeap.cpp ${MIMALLOC_DIR}/src/static.c)
+    target_include_directories(hostheap PRIVATE ${MIMALLOC_DIR}/include)
+    # A fixed slot for thread data: the emulated thread_local of MinGW costs more than an allocation.
+    target_compile_definitions(hostheap PRIVATE MI_WIN_USE_FIXED_TLS=1 MI_BUILD_RELEASE)
+    set_source_files_properties(${MIMALLOC_DIR}/src/static.c PROPERTIES COMPILE_DEFINITIONS "MI_SHARED_LIB;MI_SHARED_LIB_EXPORT;MI_WIN_NOREDIRECT")
+    target_link_libraries(hostheap PRIVATE psapi shell32 user32 advapi32 bcrypt)
+    set_target_properties(hostheap PROPERTIES
+            PREFIX ""
+            SUFFIX .prx
+            RUNTIME_OUTPUT_DIRECTORY ${PATCHED_DIR}
+            LIBRARY_OUTPUT_DIRECTORY ${PATCHED_DIR}
+            ARCHIVE_OUTPUT_DIRECTORY ${IMPLIB_DIR}
+    )
+endif()
+
 set(LIBC_UNPATCHED ${UNPATCHED_DIR}/libc.prx)
 set(LIBC_PATCHED ${PATCHED_DIR}/libc.prx)
 

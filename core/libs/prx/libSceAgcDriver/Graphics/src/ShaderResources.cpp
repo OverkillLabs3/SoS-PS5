@@ -82,7 +82,10 @@ TextureKey MakeTextureKey(VkDevice device, std::span<const std::uint32_t> words,
 struct CachedTexture {
     TextureKey key;
     std::uint64_t address;
-    std::vector<std::byte> bytes;
+    // Of a texture made from guest memory: its size and fingerprint. A copy of the bytes doubled the memory of
+    // every texture, up to the 2 GiB of the cache.
+    std::size_t bytes = 0;
+    GuestMemory::Fingerprint fingerprint;
     std::shared_ptr<Texture> texture;
 
     DccKeys keys = DccKeys::Uncompressed;
@@ -92,13 +95,14 @@ struct CachedTexture {
     std::shared_ptr<StorageTexture> source;
     std::uint64_t sourceVersion = 0;
     std::uint64_t accounted = 0;
+    std::chrono::steady_clock::time_point used = std::chrono::steady_clock::now();
 };
 
 struct TextureCache {
     std::mutex mutex;
     std::list<CachedTexture> entries;
     std::unordered_map<TextureKey, std::list<CachedTexture>::iterator, TextureKeyHash> index;
-    std::uint64_t bytes = 0;
+    std::atomic<std::uint64_t> bytes{0};
 };
 
 TextureCache& Textures() {
@@ -129,7 +133,20 @@ void eraseTexture(TextureCache& cache, std::list<CachedTexture>::iterator it) {
 }
 
 void touchTexture(TextureCache& cache, std::list<CachedTexture>::iterator it) {
+    it->used = std::chrono::steady_clock::now();
     cache.entries.splice(cache.entries.begin(), cache.entries, it);
+}
+
+// Textures of places the player has left. Only the size of the cache limited them, so its 2 GiB filled up during play.
+void dropUnusedTextures(TextureCache& cache) {
+    constexpr std::uint64_t keep = 512ull << 20u;
+    const auto old = std::chrono::steady_clock::now() - std::chrono::seconds(60);
+    while (!cache.entries.empty() && cache.bytes > keep && cache.entries.back().used < old) {
+        const auto last = std::prev(cache.entries.end());
+        // Somebody else still holds it: lookups that skip this cache do not touch the entry.
+        if (last->texture.use_count() > 1) touchTexture(cache, last);
+        else eraseTexture(cache, last);
+    }
 }
 
 struct TextureCounters {
@@ -160,7 +177,7 @@ void reportTextureCounters() {
     auto last = counters.lastReport.load();
     if (nowMs - last < 10000 || !counters.lastReport.compare_exchange_strong(last, nowMs)) return;
     const auto count = [](const std::atomic<std::uint64_t>& value) { return static_cast<unsigned long long>(value.load(std::memory_order_relaxed)); };
-    aps5::LogErr( "[textures] sampled created: %llu from storage images, %llu snapshots (%llu snapshot reads over recorded writes inside cachedTexture, %llu storage-path fallbacks); stage-A records %llu: %llu fast hits, %llu full lookups; storage images %llu hits, %llu created, %llu own-object refreshes\n", count(counters.fromStorage), count(counters.snapshots), count(counters.pendingReads), count(counters.storageFallbacks), count(counters.records), count(counters.fastHits), count(counters.fastMisses), count(counters.storageHits), count(counters.storageCreated), count(counters.ownRefreshes));
+    aps5::LogErr( "[textures] sampled created: %llu from storage images, %llu snapshots (%llu snapshot reads over recorded writes inside cachedTexture, %llu storage-path fallbacks), %llu MiB cached; stage-A records %llu: %llu fast hits, %llu full lookups; storage images %llu hits, %llu created, %llu own-object refreshes\n", count(counters.fromStorage), count(counters.snapshots), count(counters.pendingReads), count(counters.storageFallbacks), static_cast<unsigned long long>(Textures().bytes.load() >> 20u), count(counters.records), count(counters.fastHits), count(counters.fastMisses), count(counters.storageHits), count(counters.storageCreated), count(counters.ownRefreshes));
 }
 
 struct LookupRecord {
@@ -355,14 +372,14 @@ std::shared_ptr<Texture> cachedTexture(const Context& context, std::span<const s
                 if (profile) LookupOutcomes::Add(*keys != DccKeys::Uncompressed ? LookupOutcomes::SampledHitClearedView : LookupOutcomes::SampledHitView, start);
                 return it->texture;
             }
-        } else if (source == nullptr && it->bytes.size() == guestBytes && it->keys == *keys) {
+        } else if (source == nullptr && it->bytes == guestBytes && it->keys == *keys) {
 
             const auto equalsCommitted = [&] {
                 if (Recorder::SnapshotWriteOverlaps(address, bytes)) counters.pendingReads.fetch_add(1, std::memory_order_relaxed);
                 const GuestMemory::ReadSiteScope site(GuestMemory::ReadSite::TextureCompare);
-                return GuestMemory::EqualsCommitted(address, it->bytes);
+                return GuestMemory::FingerprintCommitted(address, bytes) == it->fingerprint;
             };
-            const bool trackerSaysSame = *keys != DccKeys::Uncompressed || GuestMemory::UnchangedSince(address, it->bytes.size(), it->generation);
+            const bool trackerSaysSame = *keys != DccKeys::Uncompressed || GuestMemory::UnchangedSince(address, it->bytes, it->generation);
 
             static const bool verifyHits = std::getenv("APS5_VERIFY_TEXTURE_HITS") != nullptr;
             if (verifyHits && trackerSaysSame && *keys == DccKeys::Uncompressed && !equalsCommitted()) {
@@ -381,7 +398,7 @@ std::shared_ptr<Texture> cachedTexture(const Context& context, std::span<const s
         }
         eraseTexture(cache, it);
     }
-    CachedTexture entry{key, address, std::vector<std::byte>(source != nullptr ? 0u : bytes), nullptr, *keys, generation};
+    CachedTexture entry{key, address, source != nullptr ? 0u : bytes, {}, nullptr, *keys, generation};
     entry.accounted = guestBytes;
     if (source != nullptr) {
         entry.source = source;
@@ -391,24 +408,26 @@ std::shared_ptr<Texture> cachedTexture(const Context& context, std::span<const s
     } else {
 
         if (*keys == DccKeys::Uncompressed && Recorder::SnapshotWriteOverlaps(address, bytes)) counters.pendingReads.fetch_add(1, std::memory_order_relaxed);
-        ReadTextureSurface(resource, *keys, entry.bytes);
+        std::vector<std::byte> snapshot(bytes);
+        ReadTextureSurface(resource, *keys, snapshot);
+        if (*keys == DccKeys::Uncompressed) entry.fingerprint = GuestMemory::FingerprintOf(snapshot);
         static const bool traceTextures = std::getenv("APS5_TRACE_TEXTURES") != nullptr;
         if (traceTextures) {
             std::size_t nonzero = 0;
-            for (std::size_t i = 0; i < entry.bytes.size(); i += 64) nonzero += entry.bytes[i] != std::byte{0};
+            for (std::size_t i = 0; i < snapshot.size(); i += 64) nonzero += snapshot[i] != std::byte{0};
 
             static const char* selNames[] = {"ID", "0", "1", "R", "G", "B", "A"};
             auto name = [](VkComponentSwizzle s) { return selNames[std::min<std::size_t>(static_cast<std::size_t>(s), 6)]; };
             aps5::LogErr( "[texture] 0x%llx %ux%u dim=%d d=%u format %u tile %d sel=%s%s%s%s: %zu of %zu sampled bytes nonzero\n", static_cast<unsigned long long>(resource.baseAddress), resource.width, resource.height, static_cast<int>(resource.dimension), resource.depthOrLastArray, resource.format, static_cast<int>(resource.tileMode),
-                          name(components.r), name(components.g), name(components.b), name(components.a), nonzero, entry.bytes.size() / 64);
+                          name(components.r), name(components.g), name(components.b), name(components.a), nonzero, snapshot.size() / 64);
         }
         if (traceTextures && (resource.format == 169 || resource.format == 173)) {
 
             const std::size_t blockBytes = resource.format == 169 ? 8 : 16, colorOffset = resource.format == 169 ? 0 : 8;
             unsigned maxR = 0, maxG = 0, maxB = 0; double sumR = 0, sumG = 0, sumB = 0; std::size_t n = 0;
-            for (std::size_t o = 0; o + blockBytes <= entry.bytes.size(); o += blockBytes) {
+            for (std::size_t o = 0; o + blockBytes <= snapshot.size(); o += blockBytes) {
                 for (int e = 0; e < 2; ++e) {
-                    const unsigned v = static_cast<unsigned>(entry.bytes[o + colorOffset + e * 2]) | (static_cast<unsigned>(entry.bytes[o + colorOffset + e * 2 + 1]) << 8);
+                    const unsigned v = static_cast<unsigned>(snapshot[o + colorOffset + e * 2]) | (static_cast<unsigned>(snapshot[o + colorOffset + e * 2 + 1]) << 8);
                     const unsigned r = v >> 11, g = (v >> 5) & 63, bl = v & 31;
                     maxR = std::max(maxR, r); maxG = std::max(maxG, g); maxB = std::max(maxB, bl);
                     sumR += r / 31.0; sumG += g / 63.0; sumB += bl / 31.0; ++n;
@@ -416,9 +435,10 @@ std::shared_ptr<Texture> cachedTexture(const Context& context, std::span<const s
             }
             if (n != 0) aps5::LogErr( "[texture-bc] 0x%llx fmt %u endpoints %zu max R%u G%u B%u mean R%.2f G%.2f B%.2f\n", static_cast<unsigned long long>(resource.baseAddress), resource.format, n, maxR, maxG, maxB, sumR / n, sumG / n, sumB / n);
         }
-        entry.texture = std::make_shared<Texture>(context, *context.detiler, resource, components, entry.bytes, depthCompare);
+        entry.texture = std::make_shared<Texture>(context, *context.detiler, resource, components, snapshot, depthCompare);
         counters.snapshots.fetch_add(1, std::memory_order_relaxed);
     }
+    dropUnusedTextures(cache);
     constexpr std::uint64_t budget = 2048ull << 20u;
     while (!cache.entries.empty() && cache.bytes + entry.accounted > budget) eraseTexture(cache, std::prev(cache.entries.end()));
     cache.bytes += entry.accounted;

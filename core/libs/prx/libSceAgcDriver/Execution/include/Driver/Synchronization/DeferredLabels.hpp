@@ -26,6 +26,10 @@ struct DeferredLabels {
 
 DeferredLabels& deferredLabels();
 
+// Labels this worker handed to its draw backend, which records them behind the draws queued before
+// them. Emptied by every drain.
+std::vector<DeferredLabel>& labelsBehindDraws();
+
 bool DeferLabels();
 
 bool QueuedLabelTable();

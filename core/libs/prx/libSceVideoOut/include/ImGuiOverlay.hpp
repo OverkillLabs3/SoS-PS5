@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 #include "SDL.h"
+#include "prx/libSceVideoOut/include/FrameStats.hpp"
 #include "prx/libSceAgcDriver/Execution/include/PresentationOverlay.hpp"
 
 class ImGuiOverlay final : public AgcDriver::PresentationOverlay {
@@ -16,7 +17,6 @@ public:
     bool ToggleKeyPressed(const SDL_Event& event);
     void ProcessEvent(const SDL_Event& event);
     bool IsOpen() const { return open && state != State::Failed; }
-    void SetFramesPerSecond(double fps) { framesPerSecond = fps; }
     void Shutdown() noexcept;
 
     bool Wanted(const AgcDriver::PresentationOverlayFrame& frame) override;
@@ -24,6 +24,7 @@ public:
 
 private:
     enum class State { Unready, Ready, Failed };
+    enum class Performance { Hidden, Compact, Expanded };
 
     struct Target {
         VkImage image;
@@ -53,12 +54,14 @@ private:
 
     SDL_Window* window = nullptr;
     bool open = false;
-    bool showFps;
+    Performance performance;
+    FrameStats stats;
+    double lastFrame = 0;
+    float menuTop = 0;
     State state = State::Unready;
     bool contextCreated = false;
     bool sdlStarted = false;
     bool vulkanStarted = false;
-    double framesPerSecond = 0.0;
     PFN_vkGetInstanceProcAddr instanceProc = nullptr;
     PFN_vkGetDeviceProcAddr deviceProc = nullptr;
     VkInstance instance = VK_NULL_HANDLE;

@@ -34,16 +34,21 @@ std::string TrimSlashes(const char* path) {
     return s.substr(start, end - start);
 }
 
-// SOS_PATH_ALIAS is "<guest path>|<host path>": one game file the launcher serves from its own prepared copy.
+// SOS_PATH_ALIAS is "<guest path>|<host path>", repeated with | between: game files the launcher serves from its own
+// prepared copies.
 PathAliases& Aliases() {
     static PathAliases aliases;
     static std::once_flag loaded;
     std::call_once(loaded, [] {
         const char* value = std::getenv("SOS_PATH_ALIAS");
-        const std::string text = value != nullptr ? value : "";
-        const auto separator = text.find('|');
-        if (separator != std::string::npos && separator > 0 && separator + 1 < text.size()) {
-            aliases.entries.emplace_back(TrimSlashes(text.substr(0, separator).c_str()), text.substr(separator + 1));
+        std::string text = value != nullptr ? value : "";
+        while (!text.empty()) {
+            const auto separator = text.find('|');
+            if (separator == std::string::npos) break;
+            const auto end = text.find('|', separator + 1);
+            const auto host = text.substr(separator + 1, end == std::string::npos ? end : end - separator - 1);
+            if (separator > 0 && !host.empty()) aliases.entries.emplace_back(TrimSlashes(text.substr(0, separator).c_str()), host);
+            text = end == std::string::npos ? "" : text.substr(end + 1);
         }
     });
     return aliases;

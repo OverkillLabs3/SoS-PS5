@@ -34,6 +34,20 @@ void Driver::reapCompletionLabels() {
     if (const auto localDevice = device.Load()) localDevice->ReapRecorded();
 }
 
+// The submission counts as complete once the draws it left to the backend are recorded.
+void Driver::completeBehindDraws(std::uint32_t id, Submission&& finished) {
+    drawBackend(id).Submit([this, id, held = std::make_shared<Submission>(std::move(finished))] {
+        bool notify = true;
+        {
+            std::lock_guard lock(mutex);
+            markCompleted(held->serial);
+            forgetUnfinishedWrites(workers.at(id), *held);
+            notify = idleWaiters != 0;
+        }
+        if (notify) changed.notify_all();
+    });
+}
+
 void Driver::run(std::uint32_t id) noexcept {
     onWorkerThread() = true;
     {
@@ -82,6 +96,10 @@ void Driver::run(std::uint32_t id) noexcept {
             }
             execute(submission);
             if (traceGpu) std::fprintf(stderr, "[gpu] %.1f done serial=%llu queue=0x%x\n", TraceMs(), static_cast<unsigned long long>(submission.serial), id);
+            if (drawsPending()) {
+                completeBehindDraws(id, std::move(submission));
+                continue;
+            }
             const auto completeStart = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             bool notify = true;
             {

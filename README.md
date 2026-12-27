@@ -10,13 +10,13 @@ Made possible by the [AnyPS5](https://github.com/boykopovar/AnyPS5) project. The
 1. Download `SonsOfSparta-PS5-Native-0.4.1-win64.zip` and extract it anywhere.
 2. Copy **your own** decrypted game files into the same folder as `SonsOfSparta-PS5.exe`:
    `eboot.bin` (or a decrypted `eboot.elf`), `sce_sys`, `sce_module` and `Media`.
-3. Double-click `SonsOfSparta-PS5.exe`, check the settings and press **Play**.
+3. Double-click `Launcher.exe` (or `SonsOfSparta-PS5.exe`, which opens it), check the settings and press **Play**.
 
 **DLC (optional):** make a folder named `dlc` next to `SonsOfSparta-PS5.exe` and copy the unpacked folder of **your own** add-on into it, so that there is for example `dlc\Digital Deluxe Edition Upgrade\sce_sys\param.json`. The game finds it on the next start. Add-ons for other games are ignored.
 
 Nothing to install. The very first start prepares the game from your files: a small window explains it and it takes about two minutes. Later starts are fast. Your own files are never modified.
 
-**Show launcher at startup** (in the launcher's Launcher group) controls the settings window. Turn it off to start the game directly with your saved settings. The first-start and controller icon preparation windows still appear when they are needed, and errors are still shown. To show the settings window again, edit `launcher.ini` and set `show=1` in the `[launcher]` section.
+To start the game directly with your saved settings, set `show=0` in the `[launcher]` section of `launcher.ini` and start `SonsOfSparta-PS5.exe`. The first-start and controller icon preparation windows still appear when they are needed, and errors are still shown.
 
 Closing the game window ends it within a few seconds. Logs are in the `logs` folder.
 
@@ -50,18 +50,19 @@ To change the keys, create a text file named `anyps5-input.ini` next to `SonsOfS
 
 F11 toggles fullscreen. The middle mouse button turns mouse-aim mode on or off (the mouse is captured and drives the right stick).
 
-F10 opens and closes the In-Game Cheat Menu on the right side of the screen, which is mouse and keyboard usable. Every cheat and item action is controlled from this menu, and every cheat starts off each time the game starts. Closing the menu with its X button or F10 does not turn any active cheat off. While the menu is open the game receives no controller, keyboard or mouse input. F11 always toggles Borderless Fullscreen, and F12 is unused.
+Insert (or F10) opens and closes the in-game cheat menu on the right side of the screen, which is mouse and keyboard usable. Every cheat and item action is controlled from this menu, and every cheat starts off each time the game starts. Closing the menu does not turn any active cheat off. While the menu is open the game receives no controller, keyboard or mouse input. F11 always toggles Borderless Fullscreen.
 
 **Controller Button Icons** in the launcher chooses the button icons shown in game. **Automatic** (the default) shows Xbox icons when an Xbox controller is connected and PlayStation icons otherwise; **PlayStation** and **Xbox** always show that set. Only the icons change, not the controls.
 
-**Show in-game FPS** is a launcher Quality of Life option. It is off by default and draws the frame rate in the top-left corner of the game. F9 shows or hides it while playing; the next start uses the launcher setting again. It does not block any input. The frame rate in the window title bar is separate and always shown.
+F12 (or F9) shows the performance overlay in the top right corner: frame rate and frame time, and with a second press the 1% and 0.1% lows and a frame time graph. A third press hides it. **Overlay at startup** in the launcher shows it from the start. The lows cover the last minute, appear after ten seconds and start over after loading.
 
 ## Display settings
-The window that opens when you start `SonsOfSparta-PS5.exe` has two display settings. Press Play to save them; they are kept for later starts.
+The launcher has two display settings. They are kept for later starts.
 
 **Display mode:** Windowed or Borderless Fullscreen. With Borderless Fullscreen, the game window opens directly in fullscreen. F11 still switches between the two while playing. The choice is stored in `launcher.ini`.
 
-**Resolution:** the game draws its scene at 4K by default and scales it to your window, which is heavy on weaker graphics cards. To lower it, choose 2560 x 1440 or 1920 x 1080. The choice is saved in the game's own settings. The window size is not affected.
+
+**Resolution:** the game draws at 4K by default and scales the picture to your window, which is heavy on weaker graphics cards. Text and menus gain the most from it; the scenery is pixel art and looks the same at 1080p. To lower it, choose 2560 x 1440 or 1920 x 1080. The choice is saved in the game's own settings. The window size is not affected.
 
 If you created `resolution.txt` with an earlier version, its value is preselected in that window. Once you press Play and the choice is saved, the file is renamed to `resolution.txt.old`.
 
@@ -80,7 +81,7 @@ If you created `resolution.txt` with an earlier version, its value is preselecte
 
 ## Building from source
 
-You need Windows 10/11, MinGW-w64 GCC 15.2 (winlibs, `x86_64-ucrt-posix-seh`), CMake 3.20 or newer, Ninja and Git. `g++`, `cmake` and `ninja` must be on your `PATH`.
+You need Windows 10/11, MinGW-w64 GCC 15.2 (winlibs, `x86_64-ucrt-posix-seh`), CMake 3.20 or newer, Ninja, Git and the .NET 8 SDK (for the launcher). `g++`, `cmake`, `ninja` and `dotnet` must be on your `PATH`.
 
 ```
 git clone --recursive https://github.com/OverkillLabs3/SoS-PS5.git

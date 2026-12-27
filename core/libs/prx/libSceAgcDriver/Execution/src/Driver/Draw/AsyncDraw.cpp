@@ -1,5 +1,6 @@
 #include "prx/libSceAgcDriver/Execution/include/Driver/Draw/AsyncDraw.hpp"
 #include "prx/libSceAgcDriver/Execution/include/Driver/Diagnostics.hpp"
+#include "prx/libSceAgcDriver/Execution/include/Driver/Synchronization/DeferredLabels.hpp"
 #include "prx/libSceAgcDriver/Execution/include/Driver/Queues/WorkerAffinity.hpp"
 #include "prx/libSceAgcDriver/Execution/include/GuestMemory.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/Draw.hpp"
@@ -49,10 +50,12 @@ void Driver::drainDraws() {
     static const bool profile = std::getenv("APS5_PROFILE_DRAW") != nullptr;
     if (!profile) {
         slot->Drain();
+        labelsBehindDraws().clear();
         return;
     }
     const auto start = std::chrono::steady_clock::now();
     slot->Drain();
+    labelsBehindDraws().clear();
     g_drainWaitNs += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
     ++g_drains;
 }
@@ -71,6 +74,8 @@ bool Driver::ordersNothing(std::uint32_t opcode) {
 
         case 0x42: case 0x46:
         case 0x10: case 0x11: case 0x12: case 0x13: case 0x26: case 0x2a: case 0x2f:
+        // ACQUIRE_MEM (0x58) flushes console caches. Barriers here come from what each draw uses.
+        case 0x58:
         case 0x63: case 0x64: case 0x9f: case 0x69: case 0x76: case 0x79: case 0x7a: return true;
         default: return false;
     }

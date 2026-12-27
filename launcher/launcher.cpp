@@ -14,6 +14,8 @@ using std::min;
 #include <gdiplus.h>
 #include <psapi.h>
 #include <cstdio>
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
 #include "XboxPromptAssets.hpp"
 
 #define LAUNCHER_TITLE L"SonsOfSparta-PS5 Native"
@@ -417,6 +419,74 @@ int ReadResolutionFile(const std::wstring& directory) {
     if (value.rfind("1440", 0) == 0) return 6;
     if (value.rfind("4k", 0) == 0 || value.rfind("2160", 0) == 0) return 0;
     return -1;
+}
+
+// resolution=1080, 1440 or 2160 in [display], written by Launcher.exe. The game keeps its choice in its own settings.
+void ApplyIniResolution(const std::wstring& directory) {
+    const std::wstring lines = ReadSetting(directory, kDisplaySection, L"resolution", nullptr, L"");
+    const int index = lines == L"1080" ? 8 : lines == L"1440" ? 6 : lines == L"2160" ? 0 : -1;
+    if (index >= 0) WriteIntSetting(directory, kResolutionKey, index);
+}
+
+// Why this PC cannot run the game, or nothing. Without a usable Vulkan driver the game ended with an error number.
+std::wstring VulkanProblem() {
+    const wchar_t* const advice = L"\n\nInstall the newest driver from the website of your graphics card's maker (NVIDIA, AMD or Intel) and restart "
+        L"the PC. The driver that Windows installs by itself, a remote desktop session or a virtual machine often has no Vulkan.";
+    const HMODULE library = LoadLibraryW(L"vulkan-1.dll");
+    if (library == nullptr) return std::wstring(L"Vulkan is not installed on this PC, and the game needs it.") + advice;
+    const auto getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void*>(GetProcAddress(library, "vkGetInstanceProcAddr")));
+    const auto create = getProc ? reinterpret_cast<PFN_vkCreateInstance>(getProc(nullptr, "vkCreateInstance")) : nullptr;
+    std::wstring problem;
+    VkInstance instance = VK_NULL_HANDLE;
+    VkApplicationInfo application{};
+    application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    application.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    info.pApplicationInfo = &application;
+    const VkResult result = create ? create(&info, nullptr, &instance) : VK_ERROR_INITIALIZATION_FAILED;
+    if (result != VK_SUCCESS) {
+        problem = L"No graphics driver on this PC supports Vulkan (error " + std::to_wstring(static_cast<int>(result)) + L")." + advice;
+    } else {
+        const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(getProc(instance, "vkEnumeratePhysicalDevices"));
+        const auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(getProc(instance, "vkGetPhysicalDeviceProperties"));
+        VkPhysicalDevice devices[16];
+        uint32_t count = 16;
+        if (enumerate(instance, &count, devices) < 0) count = 0;
+        bool usable = false;
+        for (uint32_t i = 0; i < count && !usable; ++i) {
+            VkPhysicalDeviceProperties device{};
+            properties(devices[i], &device);
+            usable = device.apiVersion >= VK_API_VERSION_1_1;
+        }
+        if (!usable) problem = std::wstring(L"No graphics card with a new enough Vulkan driver was found.") + advice;
+        reinterpret_cast<PFN_vkDestroyInstance>(getProc(instance, "vkDestroyInstance"))(instance, nullptr);
+    }
+    FreeLibrary(library);
+    return problem;
+}
+
+// The game draws its scene at the chosen resolution but asks the console for a 1080p picture, so 1440p and 4K were
+// scaled down and up again. Its boot.config holds that width; the game reads a copy with the width of the scene.
+// Returns the copy, or nothing when 1080p is right or the file is not as expected.
+std::wstring PrepareBootConfig(const std::wstring& directory) {
+    const int index = ReadIntSetting(directory, kResolutionKey);
+    const char* const width = index == 0 ? "3840" : index == 6 ? "2560" : nullptr;
+    if (width == nullptr) return L"";
+    std::string text;
+    if (!ReadIniText(directory + L"\\Media\\boot.config", text)) return L"";
+    const std::string key = "video-out-width=1920";
+    size_t found = 0;
+    for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + 1)) {
+        text.replace(at + key.size() - 4, 4, width);
+        ++found;
+    }
+    if (found == 0) return L"";
+    const std::wstring path = directory + L"\\prep\\boot.config";
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || file == nullptr) return L"";
+    const bool written = fwrite(text.data(), 1, text.size(), file) == text.size();
+    return fclose(file) == 0 && written ? path : L"";
 }
 
 bool IsDirectory(const std::wstring& path) {
@@ -1129,6 +1199,9 @@ struct Launcher {
         return DefWindowProcW(hwnd, message, wParam, lParam);
     }
     // Shows the settings unless show=0, and saves them when Play is pressed; false means the player closed the launcher instead.
+    // Set by --play: Launcher.exe has shown the settings and saved them in launcher.ini.
+    bool startDirectly = false;
+
     bool Run(const std::wstring& directory, HICON icon) {
         borderless = ReadBorderless(directory);
         skipIntro = ReadSkipIntro(directory);
@@ -1137,8 +1210,11 @@ struct Launcher {
         skipDialogue = ReadSkipDialogue(directory);
         revealFullMap = ReadRevealFullMap(directory);
         showInGameFps = ReadShowInGameFps(directory);
-        showAtStartup = ReadShowLauncher(directory);
-        if (!showAtStartup) return true;
+        showAtStartup = ReadShowLauncher(directory) && !startDirectly;
+        if (!showAtStartup) {
+            ApplyIniResolution(directory);
+            return true;
+        }
         // Only while the launcher window exists is this thread per-monitor DPI aware, so the window is drawn sharply at the real scaling;
         // this runs on the main thread, so its previous DPI mode is restored afterwards. Windows before 10 1607 lack the API and keep
         // scaling the window as a bitmap, as before.
@@ -1302,7 +1378,7 @@ struct Launcher {
     }
 };
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
     HANDLE single = CreateMutexW(nullptr, TRUE, LAUNCHER_MUTEX);
     if (single != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
         Fail(L"The game is already running.");
@@ -1314,6 +1390,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     std::wstring directory = modulePath;
     directory.resize(directory.find_last_of(L"\\/"));
     SetCurrentDirectoryW(directory.c_str());
+
+    const bool startDirectly = wcsstr(arguments, L"--play") != nullptr;
+    const std::wstring shell = directory + L"\\Launcher.exe";
+    if (!startDirectly && ReadShowLauncher(directory) && Exists(shell)) {
+        STARTUPINFOW info{};
+        info.cb = sizeof(info);
+        PROCESS_INFORMATION started{};
+        std::wstring command = L"\"" + shell + L"\"";
+        if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, directory.c_str(), &info, &started)) {
+            AllowSetForegroundWindow(started.dwProcessId);
+            CloseHandle(started.hThread);
+            CloseHandle(started.hProcess);
+            return 0;
+        }
+    }
 
     const std::wstring elf = directory + L"\\prep\\eboot.elf";
     const std::wstring bin = Exists(directory + L"\\eboot.bin") ? directory + L"\\eboot.bin" : directory + L"\\eboot.elf";
@@ -1382,6 +1473,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int buttonIconsChoice = 0;
     {
         Launcher launcher;
+        launcher.startDirectly = startDirectly;
         if (!launcher.Run(directory, gameIcon)) return 0;
         borderless = launcher.borderless;
         skipIntro = launcher.skipIntro;
@@ -1485,11 +1577,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     SetEnvironmentVariableW(L"SOS_REVEAL_FULL_MAP", revealFullMap ? L"1" : nullptr);
     SetEnvironmentVariableW(L"APS5_VBLANK_HZ", frameRateChoice >= 1 ? L"1000" : nullptr);
     SetEnvironmentVariableW(L"APS5_FPS_CAP", frameRateChoice == 1 ? L"120" : nullptr);
+    SetEnvironmentVariableW(L"APS5_PRESENT_UNCAPPED", frameRateChoice >= 1 ? L"1" : nullptr);
     SetEnvironmentVariableW(L"SOS_SHOW_IN_GAME_FPS", showInGameFps ? L"1" : nullptr);
     SetEnvironmentVariableW(L"SOS_CONTROLLER_BUTTON_ICONS", buttonIconsChoice != 0 ? kButtonIcons[buttonIconsChoice] : nullptr);
     const std::wstring preparedIcons = IconsPrepared(directory);
     const std::wstring iconsAlias = std::wstring(kIconsGuestPath) + L"|" + preparedIcons;
-    SetEnvironmentVariableW(L"SOS_PATH_ALIAS", Exists(preparedIcons) ? iconsAlias.c_str() : nullptr);
+    std::wstring aliases = Exists(preparedIcons) ? iconsAlias : L"";
+    if (const std::wstring bootConfig = PrepareBootConfig(directory); !bootConfig.empty()) aliases += (aliases.empty() ? L"" : L"|") + (L"app0/Media/boot.config|" + bootConfig);
+    SetEnvironmentVariableW(L"SOS_PATH_ALIAS", aliases.empty() ? nullptr : aliases.c_str());
+    if (const std::wstring problem = VulkanProblem(); !problem.empty()) {
+        Fail(problem);
+        return 1;
+    }
     PROCESS_INFORMATION process{};
     std::wstring command = L"\"" + runtime + L"\"";
     if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, directory.c_str(), &startup, &process)) {
@@ -1527,8 +1626,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (hung || code != 0) CopyFileW((directory + L"\\logs\\game.err").c_str(), (directory + L"\\logs\\game.err." + std::to_wstring(attempt)).c_str(), FALSE);
     }
 
-    if (crashed && GetTickCount() - started < 60000) {
-        Fail(L"The game stopped unexpectedly (code " + std::to_wstring(code) + L").\n\nDetails are in logs\\game.err.");
+    if (crashed) {
+        Fail(L"The game stopped unexpectedly (code " + std::to_wstring(code) + L").\n\nDetails are in logs\\game.err.1.");
     }
     return static_cast<int>(code);
     }

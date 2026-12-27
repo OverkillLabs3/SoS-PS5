@@ -1,10 +1,13 @@
 #include "BdaTests.hpp"
 #include "prx/libc/include/GuestAllocations.hpp"
 #include "prx/libc/include/GuestHeap.hpp"
+#include "prx/libSceAgcDriver/Execution/include/GuestMemory.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/GuestBufferMemory.hpp"
 #include <cstring>
 #include <array>
 #include <algorithm>
+#include <span>
+#include <vector>
 
 namespace {
 
@@ -17,9 +20,33 @@ void reject(TAction action) {
     throw std::runtime_error("expected guest allocation ownership rejection");
 }
 
+// Stands in for a byte by byte comparison, so every changed bit of every length has to show.
+void testFingerprint() {
+    using AgcDriver::GuestMemory::FingerprintOf;
+    std::vector<std::byte> bytes(70000);
+    std::uint32_t random = 1;
+    for (auto& value : bytes) value = static_cast<std::byte>((random = random * 1664525u + 1013904223u) >> 24u);
+    for (const std::size_t length : {1u, 7u, 63u, 64u, 65u, 127u, 128u, 1000u, 70000u}) {
+        const std::span<std::byte> part(bytes.data(), length);
+        const auto before = FingerprintOf(part);
+        Require(before != FingerprintOf(part.first(length - 1)), "a shorter texture has the same fingerprint");
+        for (std::size_t bit = 0; bit < length * 8; bit += length < 200 ? 1 : 97) {
+            part[bit / 8] ^= std::byte{1} << (bit % 8);
+            Require(FingerprintOf(part) != before, "a changed bit does not change the fingerprint");
+            part[bit / 8] ^= std::byte{1} << (bit % 8);
+        }
+        Require(FingerprintOf(part) == before, "the fingerprint is not repeatable");
+        if (length < 128) continue;
+        std::swap_ranges(part.begin(), part.begin() + 64, part.begin() + 64);
+        Require(FingerprintOf(part) != before, "swapped blocks have the same fingerprint");
+        std::swap_ranges(part.begin(), part.begin() + 64, part.begin() + 64);
+    }
+}
+
 }
 
 void RunGuestAllocationTests() {
+    testFingerprint();
     void* pointer = GuestHeap::GuestHeapAllocate_nid_postfix(32);
     Require(reinterpret_cast<std::uintptr_t>(pointer) % alignof(std::max_align_t) == 0, "guest malloc is not suitably aligned");
     std::memset(pointer, 0x55, 32);

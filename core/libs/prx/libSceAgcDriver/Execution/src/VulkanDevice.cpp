@@ -60,6 +60,23 @@ void require(bool condition, const char* reason) {
     if (!condition) throw std::runtime_error(std::string("Vulkan presentation: ") + reason);
 }
 
+// One image more than the minimum, so acquiring never has to wait for the display to let go of one.
+std::uint32_t SwapchainImages(const VkSurfaceCapabilitiesKHR& surface) {
+    const auto wanted = std::max(surface.minImageCount + 1, 3u);
+    return surface.maxImageCount != 0 ? std::min(wanted, surface.maxImageCount) : wanted;
+}
+
+// FIFO holds the game to the display's refresh. APS5_PRESENT_UNCAPPED (set for an unlocked frame
+// rate) shows the newest finished frame instead, without tearing.
+VkPresentModeKHR ChoosePresentMode(VkPhysicalDevice physical, VkSurfaceKHR surface, PFN_vkGetPhysicalDeviceSurfacePresentModesKHR query) {
+    if (std::getenv("APS5_PRESENT_UNCAPPED") == nullptr || query == nullptr) return VK_PRESENT_MODE_FIFO_KHR;
+    std::uint32_t count = 0;
+    if (query(physical, surface, &count, nullptr) != VK_SUCCESS) return VK_PRESENT_MODE_FIFO_KHR;
+    std::vector<VkPresentModeKHR> modes(count);
+    if (query(physical, surface, &count, modes.data()) < 0) return VK_PRESENT_MODE_FIFO_KHR;
+    return std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end() ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+}
+
 using ResourceCache = Graphics::ResourceCache;
 
 std::uint32_t DumpScale();
@@ -199,6 +216,7 @@ struct VulkanDevice::State {
     VkExtent2D extent{};
     std::vector<VkImage> images;
     VkFence acquireFence = VK_NULL_HANDLE;
+    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
     struct RetiredSwapchain {
         VkSwapchainKHR swapchain = VK_NULL_HANDLE;
         std::vector<VkSemaphore> rendered;
@@ -1001,7 +1019,7 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
         require(std::any_of(formats.begin(), formats.end(), [](const auto& format) { return format.format == VK_FORMAT_B8G8R8A8_UNORM && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; }), "BGRA8 sRGB-nonlinear surface format is unavailable");
         VkSwapchainCreateInfoKHR swapchain{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
         swapchain.surface = state->surface;
-        swapchain.minImageCount = surface.minImageCount;
+        swapchain.minImageCount = SwapchainImages(surface);
         swapchain.imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
         swapchain.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
         swapchain.imageExtent = state->extent;
@@ -1011,7 +1029,8 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
         swapchain.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         swapchain.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
         swapchain.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-        swapchain.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+        state->presentMode = ChoosePresentMode(selected, state->surface, state->InstanceFunction<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>("vkGetPhysicalDeviceSurfacePresentModesKHR"));
+        swapchain.presentMode = state->presentMode;
         swapchain.clipped = VK_FALSE;
         check(state->DeviceFunction<PFN_vkCreateSwapchainKHR>("vkCreateSwapchainKHR")(state->device, &swapchain, nullptr, &state->swapchain), "vkCreateSwapchainKHR");
         ++state->swapchainSerial;
@@ -1549,7 +1568,7 @@ void VulkanDevice::Resize(std::uint32_t width, std::uint32_t height) {
     require((surface.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0 && (surface.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) != 0 && (surface.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0, "resized surface capabilities are unsupported");
     VkSwapchainCreateInfoKHR create{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     create.surface = state->surface;
-    create.minImageCount = surface.minImageCount;
+    create.minImageCount = SwapchainImages(surface);
     create.imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
     create.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     create.imageExtent = {width, height};
@@ -1558,7 +1577,7 @@ void VulkanDevice::Resize(std::uint32_t width, std::uint32_t height) {
     create.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     create.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     create.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    create.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    create.presentMode = state->presentMode;
     create.oldSwapchain = state->swapchain;
     state->retiredSwapchains.reserve(state->retiredSwapchains.size() + 1);
     VkSwapchainKHR replacement = VK_NULL_HANDLE;
@@ -1842,8 +1861,11 @@ bool VulkanDevice::AcquireImage() {
     std::uint32_t index = 0;
     timing.Mark("fence_reset");
 
-    const auto acquired = state->DeviceFunction<PFN_vkAcquireNextImageKHR>("vkAcquireNextImageKHR")(state->device, state->swapchain, 5'000'000'000ULL, VK_NULL_HANDLE, state->acquireFence, &index);
-    if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+    const auto acquired = state->DeviceFunction<PFN_vkAcquireNextImageKHR>("vkAcquireNextImageKHR")(state->device, state->swapchain, 1'000'000'000ULL, VK_NULL_HANDLE, state->acquireFence, &index);
+    // A timeout happens when the window changes between windowed and borderless on some drivers
+    // (seen on AMD). It is not fatal: drop this frame and build a new swapchain for the next one.
+    if (acquired == VK_ERROR_OUT_OF_DATE_KHR || acquired == VK_TIMEOUT || acquired == VK_NOT_READY) {
+        if (acquired != VK_ERROR_OUT_OF_DATE_KHR) aps5::LogErr("[videoout] no swapchain image within 1 s (Vulkan result %d); rebuilding the swapchain\n", static_cast<int>(acquired));
         state->extent = {0, 0};
         return false;
     }

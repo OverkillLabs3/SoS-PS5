@@ -171,6 +171,12 @@ target_link_libraries(libSceAgcDriver PRIVATE
         libkernel
 )
 
+if(WIN32)
+    # Nothing calls it: the reference makes the loader bring the heap in.
+    target_link_libraries(libSceAgcDriver PRIVATE hostheap)
+    target_link_options(libSceAgcDriver PRIVATE -Wl,--undefined=__imp_HostHeapVersion)
+endif()
+
 set_target_properties(libSceAgcDriver PROPERTIES CXX_EXTENSIONS OFF)
 configure_windows_unwind(libSceAgcDriver)
 if(WIN32)

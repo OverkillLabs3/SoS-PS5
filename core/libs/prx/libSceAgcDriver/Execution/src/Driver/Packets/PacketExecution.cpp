@@ -42,6 +42,7 @@ void Driver::tolerate(const char* kind, TWork&& work) {
 
 void Driver::execute(const Submission& submission) {
     if (submission.suspend) {
+        drainDraws();
 
         static const bool suspendDrain = std::getenv("APS5_SUSPEND_DRAIN") != nullptr;
         static const bool profile = std::getenv("APS5_PROFILE_DRAW") != nullptr;
@@ -107,7 +108,9 @@ void Driver::execute(const Submission& submission) {
     bumpEpoch(&EpochBumps::submissions);
 
     struct DrainOnExit {
+        const int exceptions = std::uncaught_exceptions();
         ~DrainOnExit() {
+            if (std::uncaught_exceptions() == exceptions) return;
             try {
                 Driver::drainDraws();
             } catch (...) {
@@ -130,6 +133,14 @@ void Driver::execute(const Submission& submission) {
 
         const auto flushStart = profilePackets ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
+        if (drawsPending()) {
+            const bool queuedStore = (opcode == 0x49 || opcode == 0x37) && queueLabelBehindDraws(submission.queue, packet);
+            if (queuedStore || ((opcode == 0x3c || opcode == 0x93) && waitsForLabelBehindDraws(packet))) {
+                recent.Record(cursor);
+                cursor += count;
+                continue;
+            }
+        }
         const bool satisfiedWait = (opcode == 0x3c || opcode == 0x93) && packet.size() >= 7 && Pm4::WaitSatisfiedUnchecked(packet);
         if (drawsPending() && ((!(Pm4::DrawOpcode(opcode) || ordersNothing(opcode)) && !satisfiedWait) || !deferredLabels().labels.empty())) {
             if (profilePackets) {
@@ -331,9 +342,17 @@ void Driver::execute(const Submission& submission) {
         if (drawPacket) Graphics::Recorder::CountRecordedWork();
         cursor += count;
     }
-    drainDraws();
 
     static const bool submitAtEnd = std::getenv("APS5_SUBMIT_AT_END") != nullptr;
+    static const bool drainAtEnd = std::getenv("APS5_DRAIN_AT_END") != nullptr;
+    // More commands are waiting: leave the draws to the backend, and the caller completes this
+    // submission behind them (see completeBehindDraws).
+    if (!submitAtEnd && !drainAtEnd && submission.rewindTail == nullptr && submission.queue == 0 && deferredLabels().labels.empty() && drawsPending() && workerQueued() != nullptr && workerQueued()->load(std::memory_order_acquire) != 0) {
+        ++submissionCosts(submission.queue).endSkipped;
+        return;
+    }
+    drainDraws();
+
     if (!deferredLabels().labels.empty() || Graphics::Recorder::PendingLabelSince().has_value() || Graphics::Recorder::RecordedWorkSinceSubmit() != 0) {
         auto& costs = submissionCosts(submission.queue);
         if (!submitAtEnd && submission.rewindTail == nullptr && submission.queue == 0 && workerQueued() != nullptr && workerQueued()->load(std::memory_order_acquire) != 0) {

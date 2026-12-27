@@ -5,9 +5,14 @@
 #include "prx/libkernel/HostExtension/include/HostExtension.hpp"
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -23,14 +28,13 @@ constexpr float kMenuWidthEm = 21.75f;
 constexpr float kValueWidthEm = 5.0f;
 constexpr float kDimArrowAlpha = 0.35f;
 constexpr float kMarginFontRatio = 0.5f;
-constexpr float kSmallFontRatio = 0.75f;
-constexpr const char* kMenuTitle = "In-Game - F10 Close";
+constexpr const char* kMenuTitle = "SONS OF SPARTA    Insert: close";
 constexpr std::uint32_t kDescriptorPoolSize = 16;
 // The backend rotates its vertex buffers over this many frames, so it must exceed the presentations allowed in flight.
 constexpr std::uint32_t kVertexBufferRing = 3;
-constexpr ImVec4 kHeadingColor{1.00f, 0.82f, 0.30f, 1.00f};
+constexpr ImVec4 kHeadingColor{0.93f, 0.17f, 0.22f, 1.00f};
 constexpr ImVec4 kFailedColor{1.00f, 0.38f, 0.28f, 1.00f};
-constexpr ImVec4 kPendingColor = kHeadingColor;
+constexpr ImVec4 kPendingColor{0.94f, 0.67f, 0.24f, 1.00f};
 constexpr const char* kFailedText = "FAILED";
 constexpr const char* kPendingText = "PENDING";
 
@@ -39,36 +43,36 @@ void ApplyStyle(float scale) {
     style.WindowPadding = ImVec2(10.0f, 6.0f);
     style.FramePadding = ImVec2(6.0f, 2.0f);
     style.ItemSpacing = ImVec2(6.0f, 3.0f);
-    style.WindowRounding = 4.0f;
-    style.FrameRounding = 3.0f;
+    style.WindowRounding = 0.0f;
+    style.FrameRounding = 0.0f;
     style.WindowBorderSize = 1.0f;
     style.FrameBorderSize = 0.0f;
     ImVec4* colors = style.Colors;
-    colors[ImGuiCol_Text] = ImVec4(0.96f, 0.93f, 0.84f, 1.00f);
-    colors[ImGuiCol_TextDisabled] = ImVec4(0.55f, 0.50f, 0.40f, 1.00f);
-    colors[ImGuiCol_WindowBg] = ImVec4(0.07f, 0.06f, 0.04f, 0.90f);
-    colors[ImGuiCol_PopupBg] = ImVec4(0.08f, 0.07f, 0.04f, 0.97f);
-    colors[ImGuiCol_Border] = ImVec4(0.62f, 0.48f, 0.14f, 0.70f);
-    colors[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.13f, 0.07f, 0.95f);
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.27f, 0.21f, 0.09f, 1.00f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(0.36f, 0.28f, 0.10f, 1.00f);
-    colors[ImGuiCol_TitleBg] = ImVec4(0.14f, 0.11f, 0.05f, 1.00f);
-    colors[ImGuiCol_TitleBgActive] = ImVec4(0.30f, 0.23f, 0.08f, 1.00f);
-    colors[ImGuiCol_CheckMark] = ImVec4(1.00f, 0.80f, 0.25f, 1.00f);
-    colors[ImGuiCol_Button] = ImVec4(0.26f, 0.20f, 0.08f, 1.00f);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(0.42f, 0.33f, 0.12f, 1.00f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(0.58f, 0.45f, 0.14f, 1.00f);
-    colors[ImGuiCol_Header] = ImVec4(0.30f, 0.24f, 0.09f, 1.00f);
-    colors[ImGuiCol_HeaderHovered] = ImVec4(0.42f, 0.33f, 0.12f, 1.00f);
-    colors[ImGuiCol_HeaderActive] = ImVec4(0.55f, 0.43f, 0.14f, 1.00f);
-    colors[ImGuiCol_Separator] = ImVec4(0.62f, 0.48f, 0.14f, 0.45f);
-    colors[ImGuiCol_SeparatorHovered] = ImVec4(0.85f, 0.65f, 0.20f, 0.70f);
-    colors[ImGuiCol_SeparatorActive] = ImVec4(1.00f, 0.80f, 0.25f, 1.00f);
-    colors[ImGuiCol_ScrollbarBg] = ImVec4(0.04f, 0.03f, 0.02f, 0.60f);
-    colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.35f, 0.27f, 0.10f, 1.00f);
-    colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.50f, 0.39f, 0.14f, 1.00f);
-    colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.65f, 0.50f, 0.18f, 1.00f);
-    colors[ImGuiCol_NavCursor] = ImVec4(1.00f, 0.80f, 0.25f, 1.00f);
+    // The colours of the launcher: near black, light text, one red accent.
+    const ImVec4 accent(0.93f, 0.17f, 0.22f, 1.00f);
+    const auto red = [&](float alpha) { return ImVec4(accent.x, accent.y, accent.z, alpha); };
+    colors[ImGuiCol_Text] = ImVec4(0.95f, 0.95f, 0.96f, 1.00f);
+    colors[ImGuiCol_TextDisabled] = ImVec4(0.55f, 0.58f, 0.63f, 1.00f);
+    colors[ImGuiCol_WindowBg] = ImVec4(0.067f, 0.067f, 0.078f, 0.92f);
+    colors[ImGuiCol_PopupBg] = ImVec4(0.09f, 0.09f, 0.10f, 0.97f);
+    colors[ImGuiCol_Border] = ImVec4(0.22f, 0.22f, 0.25f, 1.00f);
+    colors[ImGuiCol_FrameBg] = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
+    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.20f, 0.20f, 0.23f, 1.00f);
+    colors[ImGuiCol_FrameBgActive] = red(0.60f);
+    colors[ImGuiCol_TitleBg] = colors[ImGuiCol_TitleBgActive] = ImVec4(0.067f, 0.067f, 0.067f, 1.00f);
+    colors[ImGuiCol_CheckMark] = accent;
+    colors[ImGuiCol_Button] = ImVec4(0.14f, 0.14f, 0.16f, 1.00f);
+    colors[ImGuiCol_ButtonHovered] = ImVec4(0.20f, 0.20f, 0.23f, 1.00f);
+    colors[ImGuiCol_ButtonActive] = accent;
+    colors[ImGuiCol_Header] = ImVec4(0.16f, 0.16f, 0.18f, 1.00f);
+    colors[ImGuiCol_HeaderHovered] = ImVec4(0.20f, 0.20f, 0.23f, 1.00f);
+    colors[ImGuiCol_HeaderActive] = red(0.80f);
+    colors[ImGuiCol_Separator] = ImVec4(0.19f, 0.19f, 0.20f, 1.00f);
+    colors[ImGuiCol_SeparatorHovered] = colors[ImGuiCol_SeparatorActive] = accent;
+    colors[ImGuiCol_ScrollbarBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+    colors[ImGuiCol_ScrollbarGrab] = colors[ImGuiCol_ScrollbarGrabHovered] = colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.33f, 0.33f, 0.36f, 1.00f);
+    colors[ImGuiCol_NavCursor] = colors[ImGuiCol_Text];
+    colors[ImGuiCol_PlotLines] = accent;
     style.ScaleAllSizes(scale);
 }
 
@@ -212,18 +216,51 @@ bool Action(const char* label, const char* status, bool enabled, bool failed) {
     return clicked;
 }
 
-void DrawFramesPerSecond(double fps) {
-    const float margin = ImGui::GetFontSize() * kMarginFontRatio;
-    ImGui::SetNextWindowPos(ImVec2(margin, margin), ImGuiCond_Always);
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * kSmallFontRatio);
-    if (ImGui::Begin("##FramesPerSecond", nullptr,
-            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
-        ImGui::Text("FPS: %.2f", fps);
+// Top right, half transparent: the frame rate, and with the second press of F12 the lows and a graph.
+// Returns the bottom edge, where the menu starts.
+float DrawPerformance(const FrameStats& stats, double nowMs, bool expanded, const ImVec2& output) {
+    static FrameStats::Summary shown;
+    static double updated = 0;
+    if (nowMs - updated >= 100) {
+        updated = nowMs;
+        shown = stats.Get(nowMs);
+    }
+    const float em = ImGui::GetFontSize(), margin = em * kMarginFontRatio, width = em * (expanded ? 25.0f : 15.0f);
+    ImGui::SetNextWindowPos(ImVec2(output.x - margin, margin), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    float bottom = 0.0f;
+    if (ImGui::Begin("##Performance", nullptr,
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+                ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
+        // Fixed columns, so that a longer number does not move its neighbours.
+        ImGui::Text("%.0f FPS", shown.fps);
+        ImGui::SameLine(em * 4.6f);
+        ImGui::Text("%.1f ms", shown.frameMs);
+        if (expanded) {
+            char low[32];
+            if (shown.lowsReady) std::snprintf(low, sizeof(low), "1%% low %.0f", shown.low1);
+            ImGui::SameLine(em * 8.6f);
+            ImGui::TextUnformatted(shown.lowsReady ? low : "1% low --");
+            if (shown.lowsReady) std::snprintf(low, sizeof(low), "0.1%% low %.0f", shown.low01);
+            ImGui::SameLine(em * 13.6f);
+            ImGui::TextUnformatted(shown.lowsReady ? low : "0.1% low --");
+        }
+        const char* hint = expanded ? "F12: hide" : "F12: more";
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize(hint).x);
+        ImGui::TextDisabled("%s", hint);
+        if (expanded) {
+            const auto times = stats.Recent(240);
+            ImGui::PlotLines("##Times", times.data(), static_cast<int>(times.size()), 0, nullptr, 0.0f, 50.0f, ImVec2(-1.0f, em * 2.6f));
+            ImGui::TextDisabled("Frame times, 0 to 50 ms    Screen %.0fx%.0f", output.x, output.y);
+        }
+        bottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y;
     }
     ImGui::End();
-    ImGui::PopFont();
+    return bottom;
 }
+
+double NowMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 const HostMenuWidgets kWidgets{Heading, Separator, Toggle, Choice, Action};
 
@@ -239,7 +276,7 @@ bool Succeeded(VkResult result, const char* what) {
 
 }
 
-ImGuiOverlay::ImGuiOverlay() : showFps(ShowInGameFpsAtLaunch()) {}
+ImGuiOverlay::ImGuiOverlay() : performance(ShowInGameFpsAtLaunch() ? Performance::Compact : Performance::Hidden) {}
 
 void ImGuiOverlay::Bind(SDL_Window* target) {
     window = target;
@@ -248,10 +285,12 @@ void ImGuiOverlay::Bind(SDL_Window* target) {
 bool ImGuiOverlay::ToggleKeyPressed(const SDL_Event& event) {
     if (event.type != SDL_KEYDOWN || event.key.repeat != 0) return false;
     const SDL_Scancode key = event.key.keysym.scancode;
-    if (key != SDL_SCANCODE_F9 && key != SDL_SCANCODE_F10) return false;
+    // F9 and F10 are the keys of earlier versions.
+    const bool performanceKey = key == SDL_SCANCODE_F12 || key == SDL_SCANCODE_F9;
+    if (!performanceKey && key != SDL_SCANCODE_INSERT && key != SDL_SCANCODE_F10) return false;
     if (window == nullptr || event.key.windowID != SDL_GetWindowID(window)) return false;
-    if (key == SDL_SCANCODE_F9) {
-        showFps = !showFps;
+    if (performanceKey) {
+        performance = performance == Performance::Hidden ? Performance::Compact : performance == Performance::Compact ? Performance::Expanded : Performance::Hidden;
     } else {
         open = !open;
         if (!open && state == State::Ready) ReleaseImGuiInput();
@@ -264,7 +303,10 @@ void ImGuiOverlay::ProcessEvent(const SDL_Event& event) {
 }
 
 bool ImGuiOverlay::Wanted(const AgcDriver::PresentationOverlayFrame& frame) {
-    if (!open && !showFps) return false;
+    const double now = NowMs();
+    if (lastFrame != 0) stats.Add(now, now - lastFrame);
+    lastFrame = now;
+    if (!open && performance == Performance::Hidden) return false;
     if (state == State::Unready) {
         const bool started = window != nullptr && start(frame);
         if (!started) {
@@ -282,8 +324,10 @@ void ImGuiOverlay::Record(const AgcDriver::PresentationOverlayFrame& frame) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
+    const ImVec2 output(static_cast<float>(frame.extent.width), static_cast<float>(frame.extent.height));
+    menuTop = ImGui::GetFontSize() * kMarginFontRatio;
+    if (performance != Performance::Hidden) menuTop += DrawPerformance(stats, NowMs(), performance == Performance::Expanded, output);
     if (open) drawMenu();
-    if (showFps) DrawFramesPerSecond(framesPerSecond);
     ImGui::Render();
     const Target* target = targetFor(frame);
     if (target == nullptr) return;
@@ -300,8 +344,8 @@ void ImGuiOverlay::drawMenu() {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     const float margin = ImGui::GetFontSize() * kMarginFontRatio;
     const float width = ImGui::GetFontSize() * kMenuWidthEm;
-    ImGui::SetNextWindowPos(ImVec2(display.x - margin, margin), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, std::max(display.y - 2.0f * margin, 0.0f)));
+    ImGui::SetNextWindowPos(ImVec2(display.x - margin, menuTop), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, std::max(display.y - menuTop - margin, 0.0f)));
     if (ImGui::Begin(kMenuTitle, &open,
             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
         HostMenuDraw_nid_no_patch(kWidgets);
@@ -326,7 +370,15 @@ bool ImGuiOverlay::start(const AgcDriver::PresentationOverlayFrame& frame) {
     const float scale = kMenuScale * std::clamp(static_cast<float>(frame.extent.height) / kReferenceHeight, 1.0f, 2.0f);
     ImFontConfig fontConfig;
     fontConfig.SizePixels = kFontPixels * scale;
-    io.Fonts->AddFontDefault(&fontConfig);
+    // The font of the launcher. It ships with Windows; elsewhere ImGui's own font does.
+    ImFont* font = nullptr;
+#ifdef _WIN32
+    if (char path[MAX_PATH]; GetWindowsDirectoryA(path, MAX_PATH) != 0) {
+        const std::string file = std::string(path) + "\\Fonts\\bahnschrift.ttf";
+        if (GetFileAttributesA(file.c_str()) != INVALID_FILE_ATTRIBUTES) font = io.Fonts->AddFontFromFileTTF(file.c_str(), fontConfig.SizePixels);
+    }
+#endif
+    if (font == nullptr) io.Fonts->AddFontDefault(&fontConfig);
     ApplyStyle(scale);
 
     if (!ImGui_ImplSDL2_InitForVulkan(window)) return false;
