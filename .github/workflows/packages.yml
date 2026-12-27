@@ -1,0 +1,171 @@
+name: Linux and macOS packages
+
+# Builds both packages from source. No game files are needed or used. A tag v* also makes a draft release with them, which is
+# published by hand together with the Windows package.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+    branches: ['test-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SDL3_VERSION: 3.4.18
+  SDL3_SHA256: 9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
+
+jobs:
+  linux:
+    # Its glibc (2.39) is the oldest one the AppImage runs on.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+
+      # GCC 15, because the profile in pgo-linux/ can only be read by that version.
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends software-properties-common
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get install -y --no-install-recommends gcc-15 g++-15 cmake ninja-build pkg-config curl file patchelf \
+            squashfs-tools python3 libx11-dev libx11-xcb-dev libxcb1-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libdrm-dev libgbm-dev libgl-dev libegl-dev
+
+      - name: Test the preparation tool
+        run: python3 -m unittest discover -s tests
+
+      - name: Build
+        env: { CC: gcc-15, CXX: g++-15 }
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANYPS5_BSYMBOLIC_PRX=ON -DBUILD_TESTING=OFF
+          grep -q '^ANYPS5_PGO:STRING=use' build/CMakeCache.txt || { echo '::error::The profile in pgo-linux/ is not used.'; exit 1; }
+          cmake --build build --target libs relinker
+
+      - name: Build the launcher
+        env: { CC: gcc-15, CXX: g++-15 }
+        run: |
+          mkdir -p build/sdl3
+          curl -sSfL --retry 3 -o build/sdl3.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-$SDL3_VERSION.tar.gz"
+          echo "$SDL3_SHA256  build/sdl3.tar.gz" | sha256sum -c -
+          tar xzf build/sdl3.tar.gz -C build/sdl3 --strip-components=1
+          cmake -S launcher/shell/posix -B build/launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DIMGUI_DIR="$PWD/3rdparty/imgui" -DSDL3_SOURCE="$PWD/build/sdl3"
+          cmake --build build/launcher --target launcher
+
+      - name: Package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; else version=dev-${GITHUB_SHA::7}; fi
+          bash tools/package-appimage.sh --version "$version" --build build --launcher build/launcher/launcher --out release
+
+      # Runners have no FUSE, so the image is unpacked instead of mounted.
+      - name: Check the AppImage
+        run: |
+          image=$(ls "$PWD"/release/*.AppImage)
+          folder=$(mktemp -d); cd "$folder"
+          "$image" --appimage-extract > /dev/null
+          squashfs-root/AppRun --version
+          root=$PWD/squashfs-root/usr
+          PYTHONHOME=$root PYTHONPATH=$root/share/sos "$root/bin/python3" -m tools.sos_linux --help > /dev/null
+          [ "$(ls "$root"/share/sos/build/core/libs/libs/*.prx | wc -l)" -ge 100 ]
+          if LD_LIBRARY_PATH=$root/lib:$root/lib/cxx:$root/share/sos/build/core/libs/libs ldd "$root/bin/launcher" "$root"/share/sos/build/core/relinker/relinker "$root"/share/sos/build/core/libs/libs/*.prx | grep 'not found'; then exit 1; fi
+          (cd "$(dirname "$image")" && sha256sum "$(basename "$image")" > "$(basename "$image").sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SonsOfSparta-PS5-linux
+          path: |
+            release/*.AppImage
+            release/*.sha256
+          if-no-files-found: error
+
+  macos:
+    # The game's code is x86-64, so everything is built for that and runs under Rosetta 2. An Intel runner does it natively.
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    env:
+      # The Vulkan loader, MoltenVK and SDL 3 come from the package of driveclub-recomp, which builds them from source.
+      VULKAN_FROM: https://github.com/OverkillLabs3/driveclub-recomp/releases/download/v0.5.1/driveclub-recomp-0.5.1-macos.dmg
+      VULKAN_FROM_SHA256: b385b217bf349002341290ac0cc9ad396ceab340d595f6d884fbe776fc554cdd
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+
+      # std::stop_token needs the C++ library of Xcode 26. The default of this runner is older.
+      - name: Choose the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1)"
+          uname -m; sw_vers -productVersion; xcodebuild -version
+          clang --version | head -1; cmake --version | head -1; ninja --version; python3 --version
+
+      - name: Test the preparation tool
+        run: python3 -m unittest discover -s tests
+
+      - name: Fetch Vulkan and SDL 3
+        run: |
+          mkdir -p build/vulkan build/sdl3
+          curl -sSfL --retry 3 -o build/vulkan.dmg "$VULKAN_FROM"
+          echo "$VULKAN_FROM_SHA256  build/vulkan.dmg" | shasum -a 256 -c -
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/vulkan" build/vulkan.dmg > /dev/null
+          usr=$RUNNER_TEMP/vulkan/DriveClub.app/Contents/Resources/usr
+          cp "$usr/Frameworks/libvulkan.1.dylib" "$usr/bin/libMoltenVK.dylib" "$usr/bin/MoltenVK_icd.json" build/vulkan/
+          cp "$usr/Frameworks/libSDL3.0.dylib" build/sdl3/
+          hdiutil detach "$RUNNER_TEMP/vulkan" > /dev/null
+          cat build/vulkan/MoltenVK_icd.json; otool -L build/vulkan/*.dylib build/sdl3/*.dylib
+          curl -sSfL --retry 3 -o build/sdl3.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-$SDL3_VERSION.tar.gz"
+          echo "$SDL3_SHA256  build/sdl3.tar.gz" | shasum -a 256 -c -
+          tar xzf build/sdl3.tar.gz -C build/sdl3 --strip-components=1
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DBUILD_TESTING=OFF
+          cmake --build build --target aps5mac sos-mac libs relinker -- -k 0
+
+      - name: Package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; else version=dev-${GITHUB_SHA::7}; fi
+          SOS_VULKAN_DIR=$PWD/build/vulkan SOS_SDL3_LIBRARY=$PWD/build/sdl3/libSDL3.0.dylib SOS_SDL3_INCLUDE=$PWD/build/sdl3/include \
+            bash packaging/macos/package.sh "$version"
+
+      # The app must be whole in another place, without the build folder.
+      - name: Check the app
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" release/*.dmg > /dev/null
+          ditto "$RUNNER_TEMP/image/Sons of Sparta.app" "$RUNNER_TEMP/Sons of Sparta.app"
+          hdiutil detach "$RUNNER_TEMP/image" > /dev/null
+          app="$RUNNER_TEMP/Sons of Sparta.app"
+          codesign --verify --deep --strict "$app"
+          resources=$app/Contents/Resources
+          PYTHONPATH="$resources/tools" python3 -m sos_linux --help > /dev/null
+          [ "$(ls "$resources"/engine/core/libs/libs/*.prx | wc -l)" -ge 100 ]
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SonsOfSparta-PS5-macos
+          path: |
+            release/*.dmg
+            release/*.sha256
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: packages, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes
+          find packages -type f -exec gh release upload "$GITHUB_REF_NAME" --clobber {} +

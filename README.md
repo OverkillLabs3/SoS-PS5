@@ -178,6 +178,12 @@ tools/package-appimage.sh --version 0.4.3 --build build --launcher build-launche
 
 The glibc of the machine that builds the libraries is the oldest one the AppImage runs on.
 
+### Packages from GitHub
+
+The workflow **Linux and macOS packages** (`.github/workflows/packages.yml`) builds the AppImage and the disk image on GitHub's
+machines, without any game files. It runs for branches called `test-...` and by hand; the packages are attached to the run. A tag
+`v*` puts them into a draft release.
+
 ### Two settings worth knowing
 
 - **`APS5_GC_WAIT_MS`** sets how long a guest exception round waits for the target thread. It is read on both

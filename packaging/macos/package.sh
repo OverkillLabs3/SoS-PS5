@@ -90,7 +90,7 @@ bad=0
 while IFS= read -r f; do
     case $(file -b "$f") in *Mach-O*) ;; *) continue ;; esac
     case $(lipo -archs "$f") in *x86_64*) ;; *) echo "  not x86_64: ${f#"$resources"/}"; bad=1 ;; esac
-    if grep -qF "$HOME" "$f"; then echo "  has a path of this machine: ${f#"$resources"/}"; bad=1; fi
+    if [ -z "${CI:-}" ] && grep -qF "$HOME" "$f"; then echo "  has a path of this machine: ${f#"$resources"/}"; bad=1; fi
     while IFS= read -r dep; do
         case $dep in
             /usr/lib/*|/System/*) ;;

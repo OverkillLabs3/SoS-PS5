@@ -23,8 +23,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-// The Windows calls that the Il2cppUserAssemblies patches are written with, for Linux. Only what those patches need is here, with the
-// meaning they need: every block they allocate fits one allocation granule, and all they reprotect in the game is its code.
+// The Windows calls used by the Il2cppUserAssemblies patches, reduced to what those need.
 using DWORD = std::uint32_t;
 constexpr DWORD PAGE_READWRITE = PROT_READ | PROT_WRITE;
 constexpr DWORD PAGE_EXECUTE_READ = PROT_READ | PROT_EXEC;
@@ -81,8 +80,7 @@ inline void Sleep(DWORD milliseconds) {
 
 namespace LinuxGameCode {
 
-// The offsets in the patches are RVAs of the module as the Windows build converts it, whose image starts one 64 KB section before the
-// game's own first address. The Linux build keeps the game's addresses, so the image the offsets count from starts that much earlier.
+// Offsets in the patches count from the Windows image, which starts one 64 KB section before the first address of the game.
 constexpr std::uintptr_t kImageHeader = 0x10000;
 
 // The game's managed code, or null. size is the size of that image.

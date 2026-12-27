@@ -1,7 +1,5 @@
-// The il2cpp collector stops a thread by raising an exception on it. A thread that is just taking a page fault must
-// not be redirected: its registers came back wrong, the exception got lost, or the game crashed while loading.
-// Nor may it be alerted: Windows takes a stray alert for the end of the thread's next wait and leaves the entry of that
-// wait, which lies on the stack, in its list. The game then crashed at some later wait.
+// The il2cpp collector stops a thread by raising an exception on it. A thread that is taking a page fault must neither be redirected
+// nor alerted: its registers are stale, and an alert leaves a dangling entry in the wait list of Windows.
 #include "prx/libc/include/general/VabiMacros.hpp"
 #include <atomic>
 #include <chrono>

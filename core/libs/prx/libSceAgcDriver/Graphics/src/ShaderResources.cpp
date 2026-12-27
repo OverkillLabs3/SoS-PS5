@@ -82,8 +82,7 @@ TextureKey MakeTextureKey(VkDevice device, std::span<const std::uint32_t> words,
 struct CachedTexture {
     TextureKey key;
     std::uint64_t address;
-    // Of a texture made from guest memory: its size and fingerprint. A copy of the bytes doubled the memory of
-    // every texture, up to the 2 GiB of the cache.
+    // Size and fingerprint of the guest memory a texture was made from.
     std::size_t bytes = 0;
     GuestMemory::Fingerprint fingerprint;
     std::shared_ptr<Texture> texture;
@@ -137,7 +136,7 @@ void touchTexture(TextureCache& cache, std::list<CachedTexture>::iterator it) {
     cache.entries.splice(cache.entries.begin(), cache.entries, it);
 }
 
-// Textures of places the player has left. Only the size of the cache limited them, so its 2 GiB filled up during play.
+// Textures that have not been used for a while.
 void dropUnusedTextures(TextureCache& cache) {
     constexpr std::uint64_t keep = 512ull << 20u;
     const auto old = std::chrono::steady_clock::now() - std::chrono::seconds(60);

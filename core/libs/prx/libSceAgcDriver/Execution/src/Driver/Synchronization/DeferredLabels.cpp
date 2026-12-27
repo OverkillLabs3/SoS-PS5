@@ -93,9 +93,8 @@ std::vector<DeferredLabel>& labelsBehindDraws() {
     return labels;
 }
 
-// Unity surrounds every pass with "write 0, release 1, wait for 1". Stopping the worker for each of
-// them until the draw backend is empty cost a third of its time, so the store joins the backend's
-// queue instead: it is recorded after the draws before it and before the draws after it.
+// Unity surrounds every pass with "write 0, release 1, wait for 1". The store joins the queue of the draw backend, so the worker
+// does not have to stop for it.
 bool Driver::queueLabelBehindDraws(std::uint32_t queue, std::span<const std::uint32_t> packet) {
     static const bool enabled = std::getenv("APS5_NO_LABELS_BEHIND_DRAWS") == nullptr && std::getenv("APS5_DRAIN_ALL") == nullptr;
     const auto opcode = (packet[0] >> 8u) & 0xffu;

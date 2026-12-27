@@ -68,10 +68,8 @@ struct Image {
     std::vector<Image*> dependencies;
     std::unordered_map<std::string, void*> exports;
 
-    // host
     void* handle = nullptr;
 
-    // guest
     std::uintptr_t base = 0;
     std::size_t bytes = 0;
     std::vector<Elf64_Phdr> headers;
@@ -87,7 +85,6 @@ struct Image {
     std::size_t initArrayCount = 0, finiArrayCount = 0;
     std::unordered_map<std::string, const ElfSymbol*> tlsExports;
 
-    // thread data
     std::size_t tlsModule = 0;
     std::uintptr_t tlsTemplate = 0;
     std::size_t tlsFileBytes = 0, tlsBytes = 0, tlsAlignment = 1;
@@ -125,8 +122,6 @@ bool Trace() {
 
 std::size_t AlignUp(std::size_t value, std::size_t alignment) { return (value + alignment - 1) & ~(alignment - 1); }
 
-// --- imports nobody provides ---
-
 extern "C" void Aps5MacReportStub(const char* name) {
     if (stubReports.fetch_add(1, std::memory_order_relaxed) < 24) std::fprintf(stderr, "[sos-stub] unimplemented NID import called: %s\n", name);
 }
@@ -156,8 +151,6 @@ void* StubFor(const std::string& name) {
     stubs.emplace(name, result);
     return result;
 }
-
-// --- thread data ---
 
 void ReleaseThreadBlock(void* pointer);
 
@@ -244,8 +237,6 @@ void RewriteThreadPointerLoads(Image& image) {
     }
     if (rewritten != 0 || Trace()) std::fprintf(stderr, "[mac] %s: %zu thread pointer loads rewritten\n", image.shortName.c_str(), rewritten);
 }
-
-// --- mapping ---
 
 Image* FindByPath(const std::string& path) {
     for (const auto& image : images) if (image->path == path) return image.get();
@@ -428,8 +419,6 @@ std::vector<Image*> LoadTree(Image& root) {
     }
     return order;
 }
-
-// --- relocation ---
 
 struct Found { void* address = nullptr; Image* image = nullptr; const ElfSymbol* tls = nullptr; };
 

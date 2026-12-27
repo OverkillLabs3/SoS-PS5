@@ -1,9 +1,5 @@
-// Faster thread_local for MinGW. GCC has no native thread_local on Windows and calls __emutls_get_address for every
-// access. The one in libgcc goes through pthread_once and pthread_getspecific, about 14% of the draw thread's time in a
-// fight. This one replaces it in the library it is linked into and finds the thread's table in a slot of the thread
-// block. The control objects have the same layout. The values live longer: libgcc frees them before the C++ destructors
-// of the thread run, which then work on freed memory; here they go when those are done.
-// Variables of another library (std::call_once uses one of libstdc++) are left to libgcc, as that library does.
+// Replaces __emutls_get_address of libgcc, which goes through pthread_getspecific on every access. The control objects have the same
+// layout. Values are freed after the C++ destructors of the thread have run.
 #if defined(__MINGW32__) && defined(__x86_64__)
 
 #include <windows.h>

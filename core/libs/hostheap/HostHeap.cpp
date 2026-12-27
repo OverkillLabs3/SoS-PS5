@@ -1,11 +1,5 @@
-// A faster heap for the compatibility layer.
-//
-// The two render threads spent a sixth of their time in the allocator of Windows. mimalloc keeps blocks per thread
-// and needs a fraction of that. Only the import tables of our own libraries are pointed at it: the game, its
-// heap (libc.prx) and Windows itself keep theirs. A block is always given back to the heap it came from, so it does
-// not matter which side of the line frees it.
-//
-// APS5_SYSTEM_HEAP=1 turns it off.
+// mimalloc for the import tables of our own libraries. The game, libc.prx and Windows keep their heaps, and a block always
+// goes back to the heap it came from. APS5_SYSTEM_HEAP=1 turns it off.
 
 #include <windows.h>
 #include <psapi.h>

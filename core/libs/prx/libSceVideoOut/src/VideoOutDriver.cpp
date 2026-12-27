@@ -481,8 +481,7 @@ void VideoOutDriver::presentLoop(std::stop_token token) {
         PadInput padInput;
         MouseInput mouseInput;
         KeyboardInput keyboardInput;
-        // This thread waits for the display most of the time. The game got what it had seen after the last picture, on
-        // average a frame and a half old; now the controller is looked at when the game asks.
+        // The controller is read when the game asks for it, not when this thread wakes up.
         static std::atomic<PadInput*> asked{nullptr};
         asked = &padInput;
         PadSetBeforeRead_nid_postfix([] { if (auto* input = asked.load()) input->Sample(); });

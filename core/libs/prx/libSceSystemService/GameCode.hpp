@@ -1,8 +1,7 @@
 #pragma once
 
-// What the options that patch the game's code need from the system. Windows has it all; Linux and macOS get the same few calls here,
-// so the patches themselves are the same source. The offsets in them are those of the Windows module, which starts 64 KiB
-// before the first byte of the ELF image; every option checks the code it changes against a hash before it touches it.
+// System calls for the options that patch the game. Offsets are those of the Windows module, which starts 64 KiB before the ELF image.
+// Every option checks a hash of the code before it changes it.
 
 #ifdef _WIN32
 #include <windows.h>

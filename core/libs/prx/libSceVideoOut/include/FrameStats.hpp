@@ -1,10 +1,8 @@
 #ifndef CORE_LIBS_PRX_LIBSCEVIDEOOUT_INCLUDE_FRAMESTATS_HPP
 #define CORE_LIBS_PRX_LIBSCEVIDEOOUT_INCLUDE_FRAMESTATS_HPP
 
-// Frame times behind the performance overlay. The same file is used by every game of this family, so
-// the numbers mean the same everywhere: lows are the average of the slowest 1% and 0.1% of the frames
-// of the last minute, shown after ten seconds. A pause of a quarter of a second or more is loading:
-// counting starts over, or the lows would describe the loading for a minute.
+// Frame times of the last minute. Lows are the average of the slowest 1% and 0.1%, shown after ten seconds.
+// A pause of 250 ms or more counts as loading and starts the count again.
 
 #include <algorithm>
 #include <cstddef>

@@ -1067,9 +1067,8 @@ void Resume(Stopped& stopped) {
     }
 }
 
-// As on Windows, nothing that takes a user-mode lock may run between the first signal and Resume: the threads are listed first, without
-// the heap, and only system calls follow. A thread that blocks this signal and the game's exception signal is one of the driver's or the
-// sound server's own, which never runs game code, so it keeps running.
+// Nothing that takes a user-mode lock may run between the first signal and Resume, so the threads are listed first. Threads that block
+// this signal belong to the driver or the sound server and never run game code.
 bool Stop(Stopped& stopped) {
     using namespace LinuxGameCode;
     static_assert(kMaxStopped <= kMaxThreads);

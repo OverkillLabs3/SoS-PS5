@@ -237,9 +237,7 @@ void Trace(const char* format, ...) {
 }
 
 #ifdef __linux__
-// Every block of direct memory is a file of its own, and the game holds more than 1000 of them. Desktops start programs with a limit
-// of 1024 open files, and past it the graphics driver can no longer hand over a picture (VK_ERROR_OUT_OF_DEVICE_MEMORY). The limit may be
-// raised up to the hard one without any rights.
+// Every block of direct memory is a file, more than 1000 in all, and desktops start programs with a limit of 1024.
 __attribute__((constructor)) void RaiseOpenFileLimit() {
     rlimit limit{};
     if (getrlimit(RLIMIT_NOFILE, &limit) != 0 || limit.rlim_cur == limit.rlim_max) return;
@@ -561,9 +559,7 @@ void RecordProtection(const void* addr, size_t len, int prot) {
     if (prot >= 0) g_protections.emplace(start, ProtectedRange{start + len, prot});
 }
 
-// Address space the game reserved but has not mapped. It holds no memory, and a query must say so:
-// the game takes "committed" as a sign that it does not have to provide memory, and then neither
-// tracks nor releases it (the memory growth of issue 19).
+// Reserved address space holds no memory, and a query must say so: the game does not track memory it is told is committed.
 std::map<std::uintptr_t, std::uintptr_t> g_reserved;
 
 void ClearReserved(const void* addr, size_t len) {

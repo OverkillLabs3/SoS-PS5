@@ -1,10 +1,7 @@
-// Which pages of guest memory were written since the last look. Linux answers that from the kernel (userfaultfd with
-// PAGEMAP_SCAN) and Windows with GetWriteWatch. macOS has neither, so a page is made read-only when it is collected and
-// the first write to it afterwards arrives as a fault, which opens the page and notes it.
+// Tracks written pages of guest memory: a page is made read-only when it is collected, and the first write to it arrives as a fault.
 //
-// Every page has a state byte. States and protections only change together under the lock of their 4 MiB stretch, with all
-// signals blocked: the guest's garbage collector stops threads with a signal, and a thread stopped while holding such a
-// lock would stop everything that writes there.
+// States and protections change together, under the lock of their 4 MiB stretch and with all signals blocked, because the garbage
+// collector of the game stops threads with a signal.
 #include "WriteWatch.hpp"
 #include "Aps5Mac.hpp"
 #include <algorithm>

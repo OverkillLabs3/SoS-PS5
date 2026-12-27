@@ -1,8 +1,7 @@
 #ifndef CORE_MACOS_INCLUDE_APS5MAC_HPP
 #define CORE_MACOS_INCLUDE_APS5MAC_HPP
 
-// What the libraries need from the macOS side. Everything is implemented in libaps5mac.dylib, which the launcher links
-// too, so it is in the process before main and before any other library of ours.
+// The macOS side of the libraries, implemented in libaps5mac. It is loaded before main and before any other library.
 
 #include <cstddef>
 #include <cstdint>
@@ -12,9 +11,7 @@
 
 namespace Aps5Mac {
 
-// The window libkernel's low arena hands out. It is reserved before main: macOS places its own mappings from low
-// addresses upwards and would take parts of it otherwise. The kernel itself holds 0x0fc0000000 to 0x7000000000 in
-// every process, so nothing of the guest can be placed there.
+// The low arena of libkernel, reserved before main, or macOS places its own mappings there. 0x0fc0000000 to 0x7000000000 belongs to the kernel.
 constexpr std::uintptr_t LowWindowStart = 0x200000000;
 constexpr std::size_t LowWindowSize = 0x400000000;
 
@@ -26,7 +23,6 @@ struct Region {
 
 extern "C" {
 
-// --- memory ---
 bool Aps5MacLowWindowReserved();
 // The region covering the address, or the next one above it. False when there is none.
 bool Aps5MacQueryRegion(std::uintptr_t address, Region* region);
@@ -37,7 +33,6 @@ int Aps5MacUnmap(void* address, std::size_t bytes);
 // An unlinked shared memory object, the stand-in for memfd_create. -1 and errno on failure.
 int Aps5MacMemoryFile();
 
-// --- write watch, see WriteWatch.cpp ---
 bool Aps5MacWatchAvailable();
 void Aps5MacWatchRange(std::uintptr_t address, std::size_t bytes);
 void Aps5MacUnwatchRange(std::uintptr_t address, std::size_t bytes);
@@ -54,7 +49,6 @@ bool Aps5MacBeginSystemWrite(void* pointer, std::size_t bytes);
 void Aps5MacEndSystemWrite(void* pointer, std::size_t bytes);
 void Aps5MacWatchCounters(std::uint64_t* faults, std::uint64_t* protectedPages, std::uint64_t* reportedPages);
 
-// --- threads ---
 // Stack size of the threads the calling thread creates next, 0 for the default of 8 MiB.
 void Aps5MacSetNextStackSize(std::size_t bytes);
 // Runs the function on the first thread of the process and waits for it. AppKit accepts no other thread.
@@ -62,7 +56,6 @@ void Aps5MacRunOnMain(void (*function)(void*), void* argument);
 // Same without waiting.
 void Aps5MacPostToMain(void (*function)(void*), void* argument);
 
-// --- guest images ---
 const char* Aps5MacGuestExecutable();
 // The Vulkan loader: SDL_VULKAN_LIBRARY, or vulkan/libvulkan.1.dylib next to the game, or the one of the system. The
 // first call also points the loader at the driver in the same folder.

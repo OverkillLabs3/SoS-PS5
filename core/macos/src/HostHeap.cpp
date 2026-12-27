@@ -1,13 +1,5 @@
-// A faster heap for the host's C++ code, as core/libs/hostheap is for Windows.
-//
-// The two render threads spent a quarter to a third of their time in the allocator of macOS. mimalloc keeps blocks per
-// thread and needs a fraction of that. Replaced are the C++ operators of our own libraries; malloc and the guest's heap
-// (libc.prx) stay.
-//
-// The C++ library of macOS keeps using its own operators, and blocks cross that line: a string that our code has made grow
-// is freed inside libc++. So the heap is registered as a malloc zone. free() asks the zones whose block it has been given,
-// finds this one and hands it over. The other way round a block that is not from here goes to free().
-//
+// mimalloc for the C++ operators of the host libraries. malloc and the heap of the game stay as they are.
+// The heap is also registered as a malloc zone, because libc++ frees some of our blocks with its own operators.
 // APS5_SYSTEM_HEAP=1 turns it off.
 #include <atomic>
 #include <cstdlib>
