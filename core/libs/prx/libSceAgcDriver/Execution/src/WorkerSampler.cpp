@@ -19,6 +19,11 @@
 #include <vector>
 #endif
 
+#ifdef ANYPS5_PGO_GENERATE
+extern "C" void __gcov_dump(void);
+extern "C" void __gcov_reset(void);
+#endif
+
 namespace AgcDriver {
 
 #ifdef _WIN32
@@ -195,6 +200,16 @@ void StartProcessSampler() {
 }
 
 void StartWorkerSampler() {
+#ifdef ANYPS5_PGO_GENERATE
+    // The game does not leave through exit handlers, so the profile is written while playing. The files add up.
+    std::thread([] {
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(20));
+            __gcov_dump();
+            __gcov_reset();
+        }
+    }).detach();
+#endif
     StartProcessSampler();
     if (std::getenv("APS5_SAMPLE_WORKER") != nullptr) timeBeginPeriod(1);
     const char* path = std::getenv("APS5_SAMPLE_WORKER");

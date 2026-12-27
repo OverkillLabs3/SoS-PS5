@@ -395,6 +395,7 @@ struct PageSpan {
 
 struct PageStates {
     std::once_flag once;
+    std::atomic<bool> initialized{false};
     PageSpan arena;
     PageSpan image;
 
@@ -442,6 +443,7 @@ void ForgetPages(std::uintptr_t address, std::size_t bytes) {
 }
 
 void PageStates::initialize() {
+    if (initialized.load(std::memory_order_acquire)) return;  // std::call_once is not cheap with MinGW
     std::call_once(once, [&] {
         GuestArena::GuestArenaRange_nid_postfix(&arena.base, &arena.size);
 #ifndef _WIN32
@@ -476,6 +478,7 @@ void PageStates::initialize() {
 #endif
         if (arenaCached || imageCached) GuestAllocations::GuestAllocationsSetInvalidator_nid_postfix(&ForgetPages);
     });
+    initialized.store(true, std::memory_order_release);
 }
 
 struct PageRun {

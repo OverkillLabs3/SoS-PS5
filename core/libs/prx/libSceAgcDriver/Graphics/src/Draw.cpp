@@ -831,6 +831,15 @@ DrawInputs prepareDrawInputs(const Context& context, const State& state, const P
     }
     std::string hudVertices;
     const bool hudSampled = HudTraceWanted(GuestMemory::TraceFrame());
+    // Position, normal and coordinates of a mesh usually lie side by side in one buffer: what overlaps is copied once.
+    struct VertexCopy {
+        std::uint64_t begin = 0;
+        std::uint64_t end = 0;
+        std::shared_ptr<Buffer> buffer;
+    };
+    std::vector<VertexCopy> copies;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
+    ranges.reserve(attributes.size());
     for (const auto& attribute : attributes) {
 
         auto bytes = args != nullptr ? VertexBufferExtent(attribute) : VertexBufferReadSize(attribute, inputs.maxIndex, draw.instanceCount, draw.firstInstance);
@@ -842,20 +851,44 @@ DrawInputs prepareDrawInputs(const Context& context, const State& state, const P
         }
         Require(!state.hasColorTarget || address + bytes <= state.color.address || state.color.address + state.color.bytes <= address, "vertex buffer aliases the render target");
 
-        const bool unreadable = !GuestMemory::Accessible(reinterpret_cast<const void*>(address), bytes);
-        if (unreadable) {
-            auto empty = std::make_unique<Buffer>(context, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        if (!GuestMemory::Accessible(reinterpret_cast<const void*>(address), bytes)) {
+            ranges.emplace_back(0, bytes);
+            continue;
+        }
+        GuestMemory::CheckRange(reinterpret_cast<const void*>(address), bytes, 1);
+        ranges.emplace_back(address, address + bytes);
+        VertexCopy merged{address, address + bytes, nullptr};
+        for (auto it = copies.begin(); it != copies.end();) {
+            if (it->begin > merged.end || merged.begin > it->end || (it->begin - merged.begin) % 4 != 0) {
+                ++it;
+                continue;
+            }
+            merged.begin = std::min(merged.begin, it->begin);
+            merged.end = std::max(merged.end, it->end);
+            it = copies.erase(it);
+        }
+        copies.push_back(std::move(merged));
+    }
+    for (std::size_t index = 0; index < attributes.size(); ++index) {
+        const auto& attribute = attributes[index];
+        const auto [address, end] = ranges[index];
+        if (address == 0) {
+            auto empty = std::make_unique<Buffer>(context, end, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
             std::memset(empty->Bytes().data(), 0, empty->Bytes().size());
             inputs.vertexHandles.push_back(empty->Handle());
             inputs.vertexBuffers.push_back(std::move(empty));
             continue;
         }
-        GuestMemory::CheckRange(reinterpret_cast<const void*>(address), bytes, 1);
-        auto copy = CopyDrawInput(context, context.recorder, address, bytes, 1, Recorder::SnapshotUse::Vertex);
-        KeepDrawInput(context.recorder, address, copy, Recorder::SnapshotUse::Vertex, 0);
+        auto& copy = *std::find_if(copies.begin(), copies.end(), [&](const VertexCopy& entry) { return entry.begin <= address && end <= entry.end && (address - entry.begin) % 4 == 0; });
+        if (copy.buffer == nullptr) {
+            auto made = CopyDrawInput(context, context.recorder, copy.begin, static_cast<std::size_t>(copy.end - copy.begin), 1, Recorder::SnapshotUse::Vertex);
+            KeepDrawInput(context.recorder, copy.begin, made, Recorder::SnapshotUse::Vertex, 0);
+            copy.buffer = std::move(made.buffer);
+        }
+        inputs.vertexOffsets[index] = address - copy.begin;
         if (hudSampled) {
 
-            const auto data = copy.buffer->Bytes();
+            const auto data = copy.buffer->Bytes().subspan(static_cast<std::size_t>(address - copy.begin), static_cast<std::size_t>(end - address));
             std::uint64_t hash = 1469598103934665603ull;
             for (std::size_t i = 0; i + 4 <= data.size(); i += 4) {
                 std::uint32_t word;
@@ -873,7 +906,7 @@ DrawInputs prepareDrawInputs(const Context& context, const State& state, const P
             hudVertices += text;
         }
         inputs.vertexHandles.push_back(copy.buffer->Handle());
-        inputs.vertexBuffers.push_back(std::move(copy.buffer));
+        inputs.vertexBuffers.push_back(copy.buffer);
     }
     {
 

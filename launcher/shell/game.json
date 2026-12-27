@@ -1,0 +1,301 @@
+{
+ "Name": "Sons of Sparta",
+ "Logo": [
+  "GOD OF WAR",
+  "SONS OF SPARTA"
+ ],
+ "Tagline": "Two brothers, one Sparta",
+ "Version": "@VERSION@",
+ "Renderer": "Vulkan 1.3 / native x64",
+ "Repository": "OverkillLabs3/SoS-PS5",
+ "Support": "https://ko-fi.com/overkilllabs",
+ "Settings": "launcher.ini",
+ "Defaults": "",
+ "Start": "SonsOfSparta-PS5.exe",
+ "Arguments": [
+  "--play"
+ ],
+ "Processes": [
+  "sos_runtime"
+ ],
+ "Files": {
+  "Label": "Your game files, next to this program",
+  "Required": [
+   "eboot.bin|eboot.elf",
+   "sce_sys",
+   "sce_module",
+   "Media",
+   "libs",
+   "tools\\relinker.exe"
+  ],
+  "PathFile": "",
+  "Help": "Copy your own decrypted game files into the folder of this program."
+ },
+ "Quick": [
+  "fps",
+  "resolution",
+  "mode",
+  "icons"
+ ],
+ "Pages": [
+  {
+   "Name": "Display",
+   "Hint": "Frame rate, resolution and window.",
+   "Background": "display",
+   "Cards": [
+    {
+     "Title": "Frame rate",
+     "Note": "F12 shows the performance overlay in the game.",
+     "Settings": [
+      {
+       "Id": "fps",
+       "Label": "Frame rate",
+       "Hint": "60 is the original. Unlocked runs as fast as your PC can, without tearing.",
+       "Details": "",
+       "Kind": "choice",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "60 FPS",
+         "Set": {
+          "display.frame_rate": "60"
+         }
+        },
+        {
+         "Text": "120 FPS",
+         "Set": {
+          "display.frame_rate": "120"
+         }
+        },
+        {
+         "Text": "Unlocked",
+         "Set": {
+          "display.frame_rate": "unlocked"
+         }
+        }
+       ]
+      },
+      {
+       "Id": "showfps",
+       "Label": "Overlay at startup",
+       "Hint": "Shows the performance overlay when the game starts.",
+       "Kind": "toggle",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "Off",
+         "Set": {
+          "quality_of_life.show_in_game_fps": "0"
+         }
+        },
+        {
+         "Text": "On",
+         "Set": {
+          "quality_of_life.show_in_game_fps": "1"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "Title": "Resolution and window",
+     "Settings": [
+      {
+       "Id": "resolution",
+       "Label": "Render resolution",
+       "Hint": "The size the game draws its scene at. Lower it if your graphics card is the limit.",
+       "Details": "",
+       "Kind": "choice",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "Game setting",
+         "Set": {
+          "display.resolution": null
+         }
+        },
+        {
+         "Text": "1080p",
+         "Set": {
+          "display.resolution": "1080"
+         }
+        },
+        {
+         "Text": "1440p",
+         "Set": {
+          "display.resolution": "1440"
+         }
+        },
+        {
+         "Text": "4K",
+         "Set": {
+          "display.resolution": "2160"
+         }
+        }
+       ]
+      },
+      {
+       "Id": "mode",
+       "Label": "Window",
+       "Hint": "F11 switches between the two while playing.",
+       "Details": "",
+       "Kind": "choice",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "Windowed",
+         "Set": {
+          "display.mode": "windowed"
+         }
+        },
+        {
+         "Text": "Borderless",
+         "Set": {
+          "display.mode": "borderless"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "Name": "General",
+   "Hint": "Startup, prompts and quality of life.",
+   "Background": "general",
+   "Cards": [
+    {
+     "Title": "Startup",
+     "Settings": [
+      {
+       "Id": "intro",
+       "Label": "Skip the intro",
+       "Hint": "Goes straight to the title screen.",
+       "Kind": "toggle",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "Off",
+         "Set": {
+          "startup.skip_intro": "0"
+         }
+        },
+        {
+         "Text": "On",
+         "Set": {
+          "startup.skip_intro": "1"
+         }
+        }
+       ]
+      },
+      {
+       "Id": "updates",
+       "Label": "Check for new versions",
+       "Hint": "Looks for a newer release when the launcher opens.",
+       "Kind": "toggle",
+       "Default": 1,
+       "Options": [
+        {
+         "Text": "Off",
+         "Set": {
+          "launcher.check_updates": "0"
+         }
+        },
+        {
+         "Text": "On",
+         "Set": {
+          "launcher.check_updates": "1"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "Title": "Quality of life",
+     "Settings": [
+      {
+       "Id": "dialogue",
+       "Label": "Skip dialogue",
+       "Hint": "Skips spoken dialogue scenes.",
+       "Kind": "toggle",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "Off",
+         "Set": {
+          "quality_of_life.skip_dialogue": "0"
+         }
+        },
+        {
+         "Text": "On",
+         "Set": {
+          "quality_of_life.skip_dialogue": "1"
+         }
+        }
+       ]
+      },
+      {
+       "Id": "map",
+       "Label": "Reveal the full map",
+       "Hint": "Shows the whole map from the start.",
+       "Kind": "toggle",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "Off",
+         "Set": {
+          "quality_of_life.reveal_full_map": "0"
+         }
+        },
+        {
+         "Text": "On",
+         "Set": {
+          "quality_of_life.reveal_full_map": "1"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "Title": "Controller",
+     "Settings": [
+      {
+       "Id": "icons",
+       "Label": "Button icons",
+       "Hint": "Automatic follows the controller that is connected.",
+       "Details": "",
+       "Kind": "choice",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "Automatic",
+         "Set": {
+          "controller.button_icons": "automatic"
+         }
+        },
+        {
+         "Text": "PlayStation",
+         "Set": {
+          "controller.button_icons": "playstation"
+         }
+        },
+        {
+         "Text": "Xbox",
+         "Set": {
+          "controller.button_icons": "xbox"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "PosixRenderer": "Vulkan 1.3 / native",
+ "PosixStart": "sos_runtime"
+}

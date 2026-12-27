@@ -3,9 +3,12 @@
 
 #include "prx/libSceAgcDriver/Graphics/include/Context.hpp"
 #include <cstdint>
+#include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 namespace AgcDriver::Graphics {
@@ -39,8 +42,13 @@ private:
         std::uint64_t lastUse;
     };
 
+    // Every buffer of every draw comes from here: found by what it is, not by looking through up to 2048 of them.
+    // Each queue is in the order of use, the oldest in front.
+    using Key = std::tuple<std::size_t, VkBufferUsageFlags, VkMemoryPropertyFlags>;
+
     struct Tier {
-        std::vector<Slot> free;
+        std::map<Key, std::deque<Slot>> free;
+        std::size_t count = 0;
         VkDeviceSize retainedBytes = 0;
         VkDeviceSize budget = 0;
         std::uint64_t hits = 0;

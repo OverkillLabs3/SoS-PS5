@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -26,6 +25,9 @@ public partial class MainWindow : Window
     private string folder = "", status = "";
     private int page;
     private bool dirty, launching;
+    private readonly Updater updater;
+    private readonly CancellationTokenSource closing = new();
+    private Updater.Release? update;
 
     public MainWindow()
     {
@@ -33,14 +35,18 @@ public partial class MainWindow : Window
         // --root <folder>: run from a build folder against an installed game (used while developing)
         int at = Array.IndexOf(args, "--root");
         game = GameConfig.Load(at > 0 && at + 1 < args.Length ? Path.GetFullPath(args[at + 1]) : Path.GetDirectoryName(Environment.ProcessPath)!);
+        updater = new Updater(game);
+#if DEBUG
+        // --releases <address>: looks for releases on a test server
+        if (Array.IndexOf(args, "--releases") is > 0 and var server) updater = new Updater(game, args[server + 1], args[server + 1]);
+#endif
         InitializeComponent();
         Title = game.Name + " Launcher";
-        SideTitle.Text = game.Name.ToUpperInvariant();
+        SideTitle.Text = string.Join("\n", game.Logo);
         Header.Text = "PC LAUNCHER" + (game.Version.Length == 0 ? "" : "  \u00b7  VERSION " + game.Version);
         LoadingTitle.Text = "STARTING " + game.Name.ToUpperInvariant();
-        DiscordButton.Visibility = game.Discord.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        var icon = game.InRoot(@"launcher\icon.ico");
-        if (File.Exists(icon)) Icon = BitmapFrame.Create(new Uri(icon));
+        SupportButton.Visibility = game.Support.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SideLogo.Source = BitmapDecoder.Create(new Uri("pack://application:,,,/icon.ico"), BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.MaxBy(f => f.PixelWidth);
         folder = game.Files.Folder(game);
         ReadSettings();
         AddTab("PLAY", 0);
@@ -57,15 +63,29 @@ public partial class MainWindow : Window
             tabs[0].IsChecked = true;
 #if DEBUG
             // --shots <folder>: saves a picture of every page and closes
+            // --pick <setting> <option>: chooses it in its list on the page that has it, as a player would, and saves
+            if (Array.IndexOf(args, "--pick") is > 0 and var pick)
+            {
+                var setting = game.AllSettings.Single(s => s.Id == args[pick + 1]);
+                tabs[1 + game.Pages.FindIndex(p => p.Cards.Any(c => c.Settings.Contains(setting)))].IsChecked = true; await Task.Delay(400);
+                static IEnumerable<DependencyObject> Below(DependencyObject o) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(o)).Select(i => VisualTreeHelper.GetChild(o, i)).SelectMany(c => Below(c).Prepend(c));
+                var list = Below(PageScroll).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == setting.Label);
+                if (Equals(list.SelectedItem, args[pick + 2]))
+                {
+                    list.IsDropDownOpen = true; await Task.Delay(300);
+                    var item = (ComboBoxItem)list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem);
+                    item.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseUpEvent });
+                }
+                else list.SelectedItem = args[pick + 2];
+                await Task.Delay(400); TrySave();
+            }
             int shots = Array.IndexOf(args, "--shots");
             if (shots > 0)
             {
                 for (int i = 0; i < tabs.Count; ++i)
                 {
                     tabs[i].IsChecked = true; await Task.Delay(700);
-                    var picture = new RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, PixelFormats.Pbgra32); picture.Render(this);
-                    var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(picture));
-                    using var file = File.Create(Path.Combine(args[shots + 1], $"page{i}.png")); encoder.Save(file);
+                    Picture(Path.Combine(args[shots + 1], $"page{i}.png"));
                 }
                 TrySave();   // nothing was changed, so the settings must read back the same
                 Close(); return;
@@ -73,7 +93,19 @@ public partial class MainWindow : Window
 #endif
             if (args.Contains("--play")) await Launch();
             else await CheckForUpdate();
+#if DEBUG
+            // --auto-update <folder>: presses the update button and leaves pictures and the final message there
+            if (Array.IndexOf(args, "--auto-update") is > 0 and var auto)
+            {
+                await Task.Delay(900); Picture(Path.Combine(args[auto + 1], $"before-{game.Version}.png"));
+                if (update != null) { UpdateClick(this, new()); await Task.Delay(400); if (launching) Picture(Path.Combine(args[auto + 1], "updating.png")); while (launching) await Task.Delay(100); }
+                await Task.Delay(300); Picture(Path.Combine(args[auto + 1], $"after-{game.Version}.png"));
+                File.WriteAllText(Path.Combine(args[auto + 1], "result.txt"), game.Version + " | " + status);
+                Close();
+            }
+#endif
         };
+        Closed += (_, _) => closing.Cancel();
         Closing += (_, e) =>
         {
             if (!dirty || launching) return;
@@ -229,7 +261,16 @@ public partial class MainWindow : Window
         bool custom = setting.Selected < 0;
         if (custom) options.Insert(0, "Custom (set in the settings file)");
         var combo = new ComboBox { ItemsSource = options, SelectedIndex = custom ? 0 : setting.Selected, Margin = new(0, 8, 0, 0) };
-        combo.SelectionChanged += (_, _) => { setting.Selected = combo.SelectedIndex - (custom ? 1 : 0); Changed(); };
+        void Pick()
+        {
+            setting.Selected = combo.SelectedIndex - (custom ? 1 : 0); Changed();
+            if (setting.Selected < 0 || setting.Options[setting.Selected].Also is not { Count: > 0 } also) return;
+            foreach (var (id, option) in also) game.AllSettings.Single(s => s.Id == id).Selected = option;
+            Dispatcher.BeginInvoke(() => Show(page, false));   // after the list has closed
+        }
+        combo.SelectionChanged += (_, _) => Pick();
+        // Clicking the option that is already chosen sets the ones that belong to it again.
+        combo.PreviewMouseLeftButtonUp += (_, e) => { if (e.OriginalSource is DependencyObject o && ItemsControl.ContainerFromElement(combo, o) is ComboBoxItem { IsSelected: true }) Pick(); };
         AutomationProperties.SetName(combo, setting.Label); stack.Children.Add(combo);
         return row;
     }
@@ -422,23 +463,53 @@ public partial class MainWindow : Window
         return open;
     }
 
+#if DEBUG
+    private void Picture(string path)
+    {
+        var picture = new RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, PixelFormats.Pbgra32); picture.Render(this);
+        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(picture));
+        using var file = File.Create(path); encoder.Save(file);
+    }
+#endif
+
     // ---- links and window --------------------------------------------------------------------
 
     private async Task CheckForUpdate()
     {
-        if (game.Repository.Length == 0 || !Version.TryParse(game.Version, out var installed)) return;
+        await Task.Run(updater.CleanUp);
+        if (game.AllSettings.FirstOrDefault(s => s.Id == "updates") is { Selected: 0 }) return;
+        if (await updater.Check() is not { } release || launching) return;
+        update = release;
+        UpdateButton.Content = "UPDATE TO " + release.Version; UpdateButton.Visibility = Visibility.Visible;
+        Say($"Version {release.Version} is available. Click here to read what is new.");
+        Status.Cursor = Cursors.Hand;
+        Status.MouseLeftButtonUp += (_, _) => Open($"https://github.com/{game.Repository}/releases/latest");
+    }
+
+    private async void UpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (launching || update == null) return;
+        if (AnyRunning()) { Say("Close the game first.", true); return; }
+        if (dirty && !TrySave()) return;
+        launching = true;
+        var title = LoadingTitle.Text;
+        LoadingTitle.Text = "UPDATING TO " + update.Version; LoadingText.Text = "Downloading..."; LoadingBar.IsIndeterminate = false; LoadingBar.Value = 0;
+        ShowArt(LoadingArt, "play"); Loading.Visibility = Visibility.Visible;
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("GameLauncher/1.0");
-            using var json = JsonDocument.Parse(await http.GetStringAsync($"https://api.github.com/repos/{game.Repository}/releases/latest"));
-            var tag = json.RootElement.GetProperty("tag_name").GetString() ?? "";
-            if (!Version.TryParse(tag[(tag.LastIndexOf('v') + 1)..], out var latest) || latest <= installed) return;
-            Say($"Version {latest} is available. Click here to open the download page.");
-            Status.Cursor = Cursors.Hand;
-            Status.MouseLeftButtonUp += (_, _) => Open($"https://github.com/{game.Repository}/releases/latest");
+            var progress = new Progress<double>(p => { LoadingBar.Value = p; LoadingText.Text = p < 100 ? $"Downloading... {p:0} %" : "Installing..."; });
+            await updater.Install(update, ((IProgress<double>)progress).Report, closing.Token);
+            var start = new ProcessStartInfo(game.InRoot("Launcher.exe")) { WorkingDirectory = game.Root, UseShellExecute = false };
+            foreach (var argument in Environment.GetCommandLineArgs().Skip(1)) start.ArgumentList.Add(argument);
+            using var _ = Process.Start(start);
+            Close();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException) { }  // offline: nothing to say
+        catch (OperationCanceledException) { }  // the window was closed
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
+        {
+            launching = false; Loading.Visibility = Visibility.Collapsed; LoadingTitle.Text = title; LoadingBar.IsIndeterminate = true;
+            Say("The update did not work: " + ex.Message, true);
+        }
     }
 
     private void Open(string url)
@@ -446,7 +517,7 @@ public partial class MainWindow : Window
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { Say("Your browser could not be opened: " + url, true); }
     }
-    private void DiscordClick(object sender, RoutedEventArgs e) => Open(game.Discord);
+    private void SupportClick(object sender, RoutedEventArgs e) => Open(game.Support);
     private void MinimizeClick(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
     private void MaximizeClick(object sender, RoutedEventArgs e) { if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this); else SystemCommands.MaximizeWindow(this); }
     private void CloseClick(object sender, RoutedEventArgs e) => Close();

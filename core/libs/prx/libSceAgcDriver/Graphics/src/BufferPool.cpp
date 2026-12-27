@@ -24,9 +24,11 @@ BufferPool::BufferPool(const Context& context) : device(context.device), unmap(c
 }
 
 BufferPool::~BufferPool() {
-    for (const auto& slot : smallTier.free) destroy(slot.allocation);
-    for (const auto& slot : largeTier.free) destroy(slot.allocation);
-    for (const auto& slot : deviceTier.free) destroy(slot.allocation);
+    for (const auto* tier : {&smallTier, &largeTier, &deviceTier}) {
+        for (const auto& [key, slots] : tier->free) {
+            for (const auto& slot : slots) destroy(slot.allocation);
+        }
+    }
 }
 
 VkDeviceSize BufferPool::DeviceBudget() {
@@ -66,17 +68,17 @@ std::optional<BufferAllocation> BufferPool::Take(std::size_t bytes, VkBufferUsag
         const auto now = std::chrono::steady_clock::now();
         if (now - lastReport > std::chrono::seconds(10)) {
             lastReport = now;
-            aps5::LogErr( "[bufferpool] small: %llu hits, %llu misses, %llu evictions, %zu retained (%.0f MiB); large: %llu hits, %llu misses, %llu evictions, %zu retained (%.0f MiB)%s; device: %llu hits, %llu misses, %llu evictions, %zu retained (%.0f MiB of %llu)\n", static_cast<unsigned long long>(smallTier.hits), static_cast<unsigned long long>(smallTier.misses), static_cast<unsigned long long>(smallTier.evictions), smallTier.free.size(), smallTier.retainedBytes / 1048576.0, static_cast<unsigned long long>(largeTier.hits), static_cast<unsigned long long>(largeTier.misses), static_cast<unsigned long long>(largeTier.evictions), largeTier.free.size(), largeTier.retainedBytes / 1048576.0, sharedTiers() ? " (shared)" : "", static_cast<unsigned long long>(deviceTier.hits), static_cast<unsigned long long>(deviceTier.misses), static_cast<unsigned long long>(deviceTier.evictions), deviceTier.free.size(), deviceTier.retainedBytes / 1048576.0, static_cast<unsigned long long>(deviceTier.budget >> 20u));
+            aps5::LogErr( "[bufferpool] small: %llu hits, %llu misses, %llu evictions, %zu retained (%.0f MiB); large: %llu hits, %llu misses, %llu evictions, %zu retained (%.0f MiB)%s; device: %llu hits, %llu misses, %llu evictions, %zu retained (%.0f MiB of %llu)\n", static_cast<unsigned long long>(smallTier.hits), static_cast<unsigned long long>(smallTier.misses), static_cast<unsigned long long>(smallTier.evictions), smallTier.count, smallTier.retainedBytes / 1048576.0, static_cast<unsigned long long>(largeTier.hits), static_cast<unsigned long long>(largeTier.misses), static_cast<unsigned long long>(largeTier.evictions), largeTier.count, largeTier.retainedBytes / 1048576.0, sharedTiers() ? " (shared)" : "", static_cast<unsigned long long>(deviceTier.hits), static_cast<unsigned long long>(deviceTier.misses), static_cast<unsigned long long>(deviceTier.evictions), deviceTier.count, deviceTier.retainedBytes / 1048576.0, static_cast<unsigned long long>(deviceTier.budget >> 20u));
         }
     }
     auto& tier = tierFor(capacity, properties);
-    for (auto it = tier.free.begin(); it != tier.free.end(); ++it) {
-        const auto& allocation = it->allocation;
-        if (allocation.bytes != capacity || allocation.usage != usage || allocation.properties != properties) continue;
-        auto result = allocation;
-        tier.retainedBytes -= allocation.allocationBytes;
-        *it = std::move(tier.free.back());
-        tier.free.pop_back();
+    if (const auto it = tier.free.find({capacity, usage, properties}); it != tier.free.end() && !it->second.empty()) {
+        const auto result = it->second.back().allocation;
+        it->second.pop_back();
+        // Above the size classes every size is its own key.
+        if (it->second.empty() && capacity >= classLimit) tier.free.erase(it);
+        tier.retainedBytes -= result.allocationBytes;
+        --tier.count;
         ++tier.hits;
         return result;
     }
@@ -85,12 +87,20 @@ std::optional<BufferAllocation> BufferPool::Take(std::size_t bytes, VkBufferUsag
 }
 
 void BufferPool::evictOldest(Tier& tier, std::vector<BufferAllocation>& evicted) {
-    const auto oldest = std::min_element(tier.free.begin(), tier.free.end(), [](const Slot& left, const Slot& right) { return left.lastUse < right.lastUse; });
-
-    evicted.push_back(oldest->allocation);
-    tier.retainedBytes -= oldest->allocation.allocationBytes;
-    *oldest = std::move(tier.free.back());
-    tier.free.pop_back();
+    auto oldest = tier.free.end();
+    for (auto it = tier.free.begin(); it != tier.free.end();) {
+        if (it->second.empty()) {
+            it = tier.free.erase(it);
+            continue;
+        }
+        if (oldest == tier.free.end() || it->second.front().lastUse < oldest->second.front().lastUse) oldest = it;
+        ++it;
+    }
+    const auto allocation = oldest->second.front().allocation;
+    evicted.push_back(allocation);
+    tier.retainedBytes -= allocation.allocationBytes;
+    oldest->second.pop_front();
+    --tier.count;
     ++tier.evictions;
 }
 
@@ -114,8 +124,9 @@ void BufferPool::Put(const BufferAllocation& allocation) noexcept {
             evicted.push_back(allocation);
         } else {
             const auto maxSlots = MaxSlots();
-            while (!tier.free.empty() && (tier.retainedBytes + allocation.allocationBytes > tier.budget || tier.free.size() >= maxSlots)) evictOldest(tier, evicted);
-            tier.free.push_back({allocation, ++clock});
+            while (tier.count != 0 && (tier.retainedBytes + allocation.allocationBytes > tier.budget || tier.count >= maxSlots)) evictOldest(tier, evicted);
+            tier.free[{allocation.bytes, allocation.usage, allocation.properties}].push_back({allocation, ++clock});
+            ++tier.count;
             tier.retainedBytes += allocation.allocationBytes;
         }
     } catch (...) {

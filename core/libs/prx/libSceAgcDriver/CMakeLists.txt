@@ -177,6 +177,33 @@ if(WIN32)
     target_link_options(libSceAgcDriver PRIVATE -Wl,--undefined=__imp_HostHeapVersion)
 endif()
 
+# Profile-guided optimization of the graphics engine (GCC).
+#   ANYPS5_PGO=generate  instrumented: writes its profile into ANYPS5_PGO_DIR every 20 s
+#   ANYPS5_PGO=use       built with that profile; code changed since then is optimized normally
+# The profile in pgo/ was recorded on Windows; its names only fit a build there.
+set(agcPgoDefault "off")
+if(MINGW AND EXISTS "${CMAKE_SOURCE_DIR}/pgo")
+    set(agcPgoDefault "use")
+endif()
+set(ANYPS5_PGO "${agcPgoDefault}" CACHE STRING "Profile-guided optimization of the graphics engine: off, generate, use")
+set(ANYPS5_PGO_DIR "${CMAKE_SOURCE_DIR}/pgo" CACHE PATH "Profile folder")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # The names of the profiles are relative to the build folder, so they fit any other one.
+    file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" agcProfilePrefix)
+    foreach(agcTarget IN ITEMS libSceAgcDriver shader_recompiler_agc_driver)
+        if(ANYPS5_PGO STREQUAL "generate")
+            target_compile_options(${agcTarget} PRIVATE "-fprofile-generate=${ANYPS5_PGO_DIR}" "-fprofile-prefix-path=${agcProfilePrefix}" -fprofile-update=atomic)
+            target_compile_definitions(${agcTarget} PRIVATE ANYPS5_PGO_GENERATE)
+        elseif(ANYPS5_PGO STREQUAL "use")
+            target_compile_options(${agcTarget} PRIVATE "-fprofile-use=${ANYPS5_PGO_DIR}" "-fprofile-prefix-path=${agcProfilePrefix}" -fprofile-partial-training
+                    -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch)
+        endif()
+    endforeach()
+    if(ANYPS5_PGO STREQUAL "generate")
+        target_link_options(libSceAgcDriver PRIVATE -fprofile-generate)
+    endif()
+endif()
+
 set_target_properties(libSceAgcDriver PROPERTIES CXX_EXTENSIONS OFF)
 configure_windows_unwind(libSceAgcDriver)
 if(WIN32)

@@ -1,2 +1,3 @@
 // Application manifest (RT_MANIFEST): common controls 6, so the launcher window uses themed Windows controls.
 1 24 "launcher.manifest"
+1 ICON "shell/icon.ico"

@@ -15,7 +15,7 @@ public sealed class GameConfig
     public string Version { get; set; } = "";
     public string Renderer { get; set; } = "";
     public string Repository { get; set; } = "";
-    public string Discord { get; set; } = "";
+    public string Support { get; set; } = "";           // address behind the cup in the corner
     public string Settings { get; set; } = "";          // file the settings live in
     public string Defaults { get; set; } = "";          // copied to Settings when that does not exist yet
     public string Start { get; set; } = "";
@@ -154,6 +154,7 @@ public sealed class Option
 {
     public string Text { get; set; } = "";
     public Dictionary<string, string?> Set { get; set; } = [];   // null removes the key
+    public Dictionary<string, int> Also { get; set; } = [];      // picking this option also picks these: setting id, option index
 }
 
 // A flat .toml ("key = value") or an .ini ("section.key"). Every other line, comments included, stays as it is.

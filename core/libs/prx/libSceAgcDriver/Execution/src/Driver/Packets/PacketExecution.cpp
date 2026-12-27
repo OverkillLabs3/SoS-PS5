@@ -140,9 +140,14 @@ void Driver::execute(const Submission& submission) {
                 cursor += count;
                 continue;
             }
+        } else {
+            // An idle backend has recorded them all: a later wait must not be answered from old stores.
+            labelsBehindDraws().clear();
         }
         const bool satisfiedWait = (opcode == 0x3c || opcode == 0x93) && packet.size() >= 7 && Pm4::WaitSatisfiedUnchecked(packet);
-        if (drawsPending() && ((!(Pm4::DrawOpcode(opcode) || ordersNothing(opcode)) && !satisfiedWait) || !deferredLabels().labels.empty())) {
+        // The flip travels as a NOP, but it shows the picture: every draw before it has to be recorded.
+        const bool overtakesDraws = header != FlipPacketHeader && (Pm4::DrawOpcode(opcode) || ordersNothing(opcode) || satisfiedWait);
+        if (drawsPending() && (!overtakesDraws || !deferredLabels().labels.empty())) {
             if (profilePackets) {
 
                 static thread_local std::array<std::uint32_t, 256> counts{};
