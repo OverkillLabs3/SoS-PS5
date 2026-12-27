@@ -1579,6 +1579,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
     SetEnvironmentVariableW(L"APS5_FPS_CAP", frameRateChoice == 1 ? L"120" : nullptr);
     SetEnvironmentVariableW(L"APS5_PRESENT_UNCAPPED", frameRateChoice >= 1 ? L"1" : nullptr);
     SetEnvironmentVariableW(L"SOS_SHOW_IN_GAME_FPS", showInGameFps ? L"1" : nullptr);
+    for (const auto& [key, variable] : {std::pair{L"hdr", L"APS5_HDR"}, std::pair{L"hdr_paper_white", L"APS5_HDR_PAPER"}, std::pair{L"hdr_peak", L"APS5_HDR_PEAK"}}) {
+        const auto value = GetPrivateProfileIntW(L"display", key, 0, (directory + kLauncherIni).c_str());
+        SetEnvironmentVariableW(variable, value != 0 ? std::to_wstring(value).c_str() : nullptr);
+    }
     SetEnvironmentVariableW(L"SOS_CONTROLLER_BUTTON_ICONS", buttonIconsChoice != 0 ? kButtonIcons[buttonIconsChoice] : nullptr);
     const std::wstring preparedIcons = IconsPrepared(directory);
     const std::wstring iconsAlias = std::wstring(kIconsGuestPath) + L"|" + preparedIcons;

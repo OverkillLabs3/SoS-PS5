@@ -40,6 +40,7 @@ PadInput::~PadInput() {
 }
 
 void PadInput::SetGameInputBlocked(bool blocked) {
+    std::lock_guard lock(mutex);
     if (blocked == gameInputBlocked) return;
     gameInputBlocked = blocked;
     std::fill(pressed.begin(), pressed.end(), false);
@@ -314,6 +315,7 @@ PadInputState PadInput::sampleController() const {
 }
 
 void PadInput::HandleEvent(const SDL_Event& event, DisplayWindow& window) {
+    std::lock_guard lock(mutex);
     if (event.type == SDL_CONTROLLERDEVICEADDED) {
         openController(event.cdevice.which);
         return;
@@ -381,15 +383,20 @@ void PadInput::HandleEvent(const SDL_Event& event, DisplayWindow& window) {
     publish();
 }
 
-void PadInput::Update() {
+void PadInput::Sample() {
+    std::lock_guard lock(mutex);
     if (controller != nullptr) SDL_GameControllerUpdate();
+    if (!script.empty()) applyScript(std::chrono::steady_clock::now());
+    if (controller == nullptr && !scriptActive) return;
+    if (controller != nullptr) controllerState = sampleController();
+    publish();
+}
+
+void PadInput::Update() {
+    std::lock_guard lock(mutex);
     applyOutput();
     const auto now = std::chrono::steady_clock::now();
-    if (!script.empty()) applyScript(now);
-    if (controller != nullptr || scriptActive) {
-        if (controller != nullptr) controllerState = sampleController();
-        publish();
-    }
+    Sample();
     bool released = false;
     for (std::size_t index = 0; index < bindings.size(); ++index) {
         if (bindings[index].wheelDirection == 0 || !pressed[index] || now < wheelReleaseTimes[index]) continue;

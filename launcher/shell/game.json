@@ -158,6 +158,66 @@
        ]
       }
      ]
+    },
+    {
+     "Title": "HDR",
+     "Note": "Switch HDR on in the Windows display settings first. Text and menus keep their normal brightness.",
+     "Settings": [
+      {
+       "Id": "hdr",
+       "Label": "HDR",
+       "Hint": "Brighter sun, fire and sparks on an HDR screen.",
+       "Kind": "toggle",
+       "Default": 0,
+       "Options": [
+        {
+         "Text": "Off",
+         "Set": {
+          "display.hdr": "0"
+         }
+        },
+        {
+         "Text": "On",
+         "Set": {
+          "display.hdr": "1"
+         }
+        }
+       ],
+       "WindowsOnly": true
+      },
+      {
+       "Id": "paper",
+       "Label": "Normal brightness",
+       "Hint": "How bright ordinary white, text and menus are.",
+       "Kind": "slider",
+       "Key": "display.hdr_paper_white",
+       "Minimum": 80,
+       "Maximum": 500,
+       "Step": 10,
+       "Default": 200,
+       "Unit": " nits",
+       "Scale": 1,
+       "Format": "0.####",
+       "Show": "hdr=1",
+       "WindowsOnly": true
+      },
+      {
+       "Id": "peak",
+       "Label": "Highlights",
+       "Hint": "How bright the brightest parts get. Stay below what your screen can show.",
+       "Kind": "slider",
+       "Key": "display.hdr_peak",
+       "Minimum": 200,
+       "Maximum": 2000,
+       "Step": 50,
+       "Default": 600,
+       "Unit": " nits",
+       "Scale": 1,
+       "Format": "0.####",
+       "Show": "hdr=1",
+       "WindowsOnly": true
+      }
+     ]
     }
    ]
   },

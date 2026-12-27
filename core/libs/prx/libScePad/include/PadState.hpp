@@ -62,6 +62,9 @@ void SetTiltCorrection(bool enabled);
 }
 
 extern "C" void PadPublishInput_nid_postfix(const PadInputState& input);
+
+// Runs on the game's thread right before every read of the controller.
+extern "C" void PadSetBeforeRead_nid_postfix(void (*before)());
 extern "C" void PadReportInputFailure_nid_postfix(std::exception_ptr error);
 extern "C" bool PadFetchOutput_nid_postfix(std::uint32_t* seenSequence, PadOutputState* out);
 

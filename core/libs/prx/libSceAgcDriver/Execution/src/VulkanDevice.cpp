@@ -6,6 +6,7 @@
 #include "prx/libSceAgcDriver/Execution/include/PerformanceTimer.hpp"
 #include "prx/libSceAgcDriver/Execution/include/BdaFeatures.hpp"
 #include "prx/libSceAgcDriver/Execution/include/PresentationScaler.hpp"
+#include "prx/libSceAgcDriver/Execution/include/HdrOutput.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/DepthSurface.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/TextureDetiler.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/GpuColorTransfer.hpp"
@@ -280,6 +281,9 @@ struct VulkanDevice::State {
     std::shared_ptr<std::vector<std::shared_ptr<Graphics::ShaderResources>>> copiedWriters = std::make_shared<std::vector<std::shared_ptr<Graphics::ShaderResources>>>();
     VkPhysicalDeviceMeshShaderPropertiesEXT meshLimits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
     std::unique_ptr<PresentationScaler> scaler;
+    std::unique_ptr<HdrOutput> hdr;
+    VkSurfaceFormatKHR surfaceFormat{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    bool hdrWanted = false;
     PresentationOverlay* overlay = nullptr;
     bool overlayUsable = false;
     std::uint32_t queueFamily = 0;
@@ -543,6 +547,7 @@ struct VulkanDevice::State {
             detiler.reset();
             colorTransfer.reset();
             scaler.reset();
+            hdr.reset();
             pipelineCache.reset();
             context.bufferPool.reset();
             bufferPool.reset();
@@ -611,6 +616,10 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
             if (std::none_of(available.begin(), available.end(), [&](const auto& item) { return std::strcmp(item.extensionName, name) == 0; })) {
                 throw std::runtime_error(std::string("Vulkan presentation: required instance extension missing: ") + name);
             }
+        }
+        if (HdrOutput::Wanted(window->context) && std::any_of(available.begin(), available.end(), [](const auto& item) { return std::strcmp(item.extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == 0; })) {
+            state->hdrWanted = true;
+            instanceExtensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
         }
         create.enabledExtensionCount = static_cast<std::uint32_t>(instanceExtensions.size());
         create.ppEnabledExtensionNames = instanceExtensions.data();
@@ -1017,11 +1026,21 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
         std::vector<VkSurfaceFormatKHR> formats(formatCount);
         check(getFormats(selected, state->surface, &formatCount, formats.data()), "vkGetPhysicalDeviceSurfaceFormatsKHR");
         require(std::any_of(formats.begin(), formats.end(), [](const auto& format) { return format.format == VK_FORMAT_B8G8R8A8_UNORM && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; }), "BGRA8 sRGB-nonlinear surface format is unavailable");
+        if (state->hdrWanted) {
+            const auto found = std::find_if(formats.begin(), formats.end(), [&](const auto& format) {
+                if (format.colorSpace != VK_COLOR_SPACE_HDR10_ST2084_EXT || (format.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32 && format.format != VK_FORMAT_A2R10G10B10_UNORM_PACK32)) return false;
+                VkFormatProperties properties{};
+                state->InstanceFunction<PFN_vkGetPhysicalDeviceFormatProperties>("vkGetPhysicalDeviceFormatProperties")(selected, format.format, &properties);
+                return (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0;
+            });
+            if (found != formats.end()) state->surfaceFormat = *found;
+            aps5::LogErr("[hdr] %s\n", found != formats.end() ? "on (HDR10)" : "the graphics driver offers no HDR10 output for this window");
+        }
         VkSwapchainCreateInfoKHR swapchain{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
         swapchain.surface = state->surface;
         swapchain.minImageCount = SwapchainImages(surface);
-        swapchain.imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
-        swapchain.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        swapchain.imageFormat = state->surfaceFormat.format;
+        swapchain.imageColorSpace = state->surfaceFormat.colorSpace;
         swapchain.imageExtent = state->extent;
         swapchain.imageArrayLayers = 1;
         state->overlayUsable = (surface.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0;
@@ -1055,6 +1074,7 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
             check(state->DeviceFunction<PFN_vkAllocateCommandBuffers>("vkAllocateCommandBuffers")(state->device, &allocation, &slot.commands), "vkAllocateCommandBuffers");
         }
         state->scaler = std::make_unique<PresentationScaler>(graphicsContext(), VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM);
+        if (state->surfaceFormat.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT) state->hdr = std::make_unique<HdrOutput>(graphicsContext());
     }
 }
 
@@ -1569,8 +1589,8 @@ void VulkanDevice::Resize(std::uint32_t width, std::uint32_t height) {
     VkSwapchainCreateInfoKHR create{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     create.surface = state->surface;
     create.minImageCount = SwapchainImages(surface);
-    create.imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
-    create.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    create.imageFormat = state->surfaceFormat.format;
+    create.imageColorSpace = state->surfaceFormat.colorSpace;
     create.imageExtent = {width, height};
     create.imageArrayLayers = 1;
     create.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | (state->overlayUsable ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0u);
@@ -1909,6 +1929,10 @@ bool VulkanDevice::present(std::uint32_t width, std::uint32_t height, bool opaqu
     const bool shared = !clearOnly && !direct;
     if ((shared || (!clearOnly && (state->scaler == nullptr || state->scaler->SourceWidth() != width || state->scaler->SourceHeight() != height))) && state->SharedSlotInFlight()) RetirePresents(0);
 
+    if (state->hdr != nullptr && !state->hdr->Fits(state->extent)) {
+        RetirePresents(0);
+        state->hdr->Resize(state->extent);
+    }
     if (state->presentSlots[state->presentCursor].inFlight) RetirePresents(state->presentSlots.size() - 1);
     auto& slot = state->presentSlots[state->presentCursor];
     require(!slot.inFlight, "presentation slot is still in flight");
@@ -1951,10 +1975,11 @@ bool VulkanDevice::present(std::uint32_t width, std::uint32_t height, bool opaqu
     barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = state->images[index];
+    // With HDR the picture and the overlay go to a canvas first, which the last step turns into the swapchain image.
+    barrier.image = state->hdr != nullptr ? state->hdr->Canvas() : state->images[index];
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     auto pipelineBarrier = state->DeviceFunction<PFN_vkCmdPipelineBarrier>("vkCmdPipelineBarrier");
-    pipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    pipelineBarrier(commands, state->hdr != nullptr ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     Graphics::Recorder::CountBarriers(CommandClass::PresentBlit);
     if (pixels.empty() && display == nullptr) {
         APS5_LOG_OUT_DEBUG("Recording swapchain clear opaque=%u image=%p", static_cast<unsigned>(opaque), reinterpret_cast<void*>(barrier.image));
@@ -2005,7 +2030,7 @@ bool VulkanDevice::present(std::uint32_t width, std::uint32_t height, bool opaqu
         Graphics::Recorder::CountBarriers(CommandClass::PresentBlit);
         if (direct) PresentationScaler::RecordBlitFrom(graphicsContext(), commands, resident->Image(), VK_IMAGE_LAYOUT_GENERAL, width, height, residentFilter, barrier.image, state->extent.width, state->extent.height);
         else state->scaler->RecordBlit(commands, barrier.image, state->extent.width, state->extent.height);
-        if (dumpFrame && direct) {
+        if (dumpFrame && direct && state->hdr == nullptr) {
             const auto scale = DumpScale();
             slot.dumpWidth = (width + scale - 1) / scale;
             slot.dumpHeight = (height + scale - 1) / scale;
@@ -2021,7 +2046,7 @@ bool VulkanDevice::present(std::uint32_t width, std::uint32_t height, bool opaqu
             pipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &residentBarrier);
             Graphics::Recorder::CountBarriers(CommandClass::PresentBlit);
         }
-        if (dumpFrame) {
+        if (dumpFrame && state->hdr == nullptr) {
             if (!direct) {
                 slot.dumpWidth = state->scaler->SourceWidth();
                 slot.dumpHeight = state->scaler->SourceHeight();
@@ -2032,7 +2057,7 @@ bool VulkanDevice::present(std::uint32_t width, std::uint32_t height, bool opaqu
             (direct ? slot.dumpScaler : state->scaler)->RecordReadback(commands, slot.dumpBuffer->Handle());
         }
     }
-    const PresentationOverlayFrame overlayFrame{commands, barrier.image, state->extent, VK_FORMAT_B8G8R8A8_UNORM, state->swapchainSerial, state->instance, state->physical, state->device, state->queue, state->queueFamily, state->instanceProc, state->deviceProc};
+    const PresentationOverlayFrame overlayFrame{commands, barrier.image, state->extent, state->hdr != nullptr ? HdrOutput::CanvasFormat : VK_FORMAT_B8G8R8A8_UNORM, state->swapchainSerial, state->instance, state->physical, state->device, state->queue, state->queueFamily, state->instanceProc, state->deviceProc};
     const bool overlayDrawn = state->overlay != nullptr && state->overlayUsable && state->overlay->Wanted(overlayFrame);
     if (overlayDrawn) {
         VkImageMemoryBarrier toAttachment{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -2048,11 +2073,39 @@ bool VulkanDevice::present(std::uint32_t width, std::uint32_t height, bool opaqu
         Graphics::Recorder::CountBarriers(CommandClass::PresentBlit);
         state->overlay->Record(overlayFrame);
     }
-    barrier.srcAccessMask = overlayDrawn ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
+    if (state->hdr != nullptr) {
+        barrier.srcAccessMask = overlayDrawn ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = overlayDrawn ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        pipelineBarrier(commands, overlayDrawn ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        barrier.image = state->images[index];
+        barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        pipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        state->hdr->Record(commands, state->images[index]);
+        if (dumpFrame) {
+            // What the screen gets, instead of the game's picture.
+            const auto scale = DumpScale();
+            slot.dumpWidth = (state->extent.width + scale - 1) / scale;
+            slot.dumpHeight = (state->extent.height + scale - 1) / scale;
+            slot.dumpScale = 1;
+            const auto dumpBytes = static_cast<std::size_t>(slot.dumpWidth) * slot.dumpHeight * 4;
+            if (!slot.dumpScaler) slot.dumpScaler = std::make_unique<PresentationScaler>(graphicsContext(), VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM);
+            slot.dumpScaler->EnsureSourceImage(slot.dumpWidth, slot.dumpHeight);
+            if (!slot.dumpBuffer || slot.dumpBuffer->Bytes().size() != dumpBytes) slot.dumpBuffer = std::make_unique<Graphics::Buffer>(graphicsContext(), dumpBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            slot.dumpScaler->RecordBlitInto(commands, state->hdr->Result(), VK_IMAGE_LAYOUT_GENERAL, VK_FILTER_NEAREST, state->extent.width, state->extent.height);
+            slot.dumpScaler->RecordReadback(commands, slot.dumpBuffer->Handle());
+        }
+    }
+    const bool attachment = overlayDrawn && state->hdr == nullptr;
+    barrier.srcAccessMask = attachment ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
     barrier.dstAccessMask = 0;
-    barrier.oldLayout = overlayDrawn ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.oldLayout = attachment ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    pipelineBarrier(commands, overlayDrawn ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    pipelineBarrier(commands, attachment ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     Graphics::Recorder::CountBarriers(CommandClass::PresentBlit);
     if (slot.queries != VK_NULL_HANDLE) state->DeviceFunction<PFN_vkCmdWriteTimestamp>("vkCmdWriteTimestamp")(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.queries, 1);
     check(state->DeviceFunction<PFN_vkEndCommandBuffer>("vkEndCommandBuffer")(commands), "vkEndCommandBuffer");

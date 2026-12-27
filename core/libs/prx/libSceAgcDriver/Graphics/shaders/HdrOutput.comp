@@ -1,0 +1,70 @@
+#version 450
+// The finished picture, overlay included, for a screen in HDR mode (HDR10: BT.2020 primaries, PQ).
+// The game's picture ends at white. White goes to the player's paper white, and what is bright reaches further. The game
+// draws its text and menus into the same picture, so small colourless shapes are left alone: only wide bright areas and
+// coloured highlights (sun, fire, sparks) are raised.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D canvas;
+layout(binding = 1, rgba16f) uniform writeonly image2D result;
+// How bright it is around a place, in a picture of 1/16 the size: made first, read while the result is made.
+layout(binding = 2, rgba16f) uniform image2D surroundings;
+layout(push_constant) uniform Constants { float paper; float peak; int first; } k;
+
+// What Windows does with an SDR game on an HDR desktop, so that shadows look the same with HDR on and off.
+vec3 linear(vec3 v) {
+    return mix(pow((v + 0.055) / 1.055, vec3(2.4)), v / 12.92, lessThanEqual(v, vec3(0.04045)));
+}
+
+float brightest(vec3 v) { return max(v.r, max(v.g, v.b)); }
+
+vec3 pq(vec3 nits) {
+    const vec3 y = pow(clamp(nits / 10000.0, 0.0, 1.0), vec3(0.1593017578125));
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), vec3(78.84375));
+}
+
+void lookAround() {
+    const ivec2 size = imageSize(surroundings), at = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(at, size))) return;
+    // Many samples over an area larger than a letter: with a few, single strokes of a bright title were raised in patches.
+    const vec2 uv = (vec2(at) + 0.5) / vec2(size), reach = vec2(float(size.y) / float(size.x), 1.0) * 0.06;
+    float sum = 0.0, weights = 0.0;
+    for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
+        const vec2 p = (vec2(x, y) + 0.5) / 8.0 - 1.0;
+        const float w = exp(-3.0 * dot(p, p));
+        sum += w * brightest(linear(textureLod(canvas, uv + p * reach, 0.0).rgb));
+        weights += w;
+    }
+    imageStore(surroundings, at, vec4(sum / weights));
+}
+
+float brightnessAround(vec2 uv) {
+    const ivec2 last = imageSize(surroundings) - 1;
+    const vec2 p = uv * vec2(last + 1) - 0.5, f = fract(p);
+    const ivec2 a = ivec2(floor(p));
+    const ivec2 zero = ivec2(0);
+    return mix(mix(imageLoad(surroundings, clamp(a, zero, last)).r, imageLoad(surroundings, clamp(a + ivec2(1, 0), zero, last)).r, f.x),
+               mix(imageLoad(surroundings, clamp(a + ivec2(0, 1), zero, last)).r, imageLoad(surroundings, clamp(a + ivec2(1, 1), zero, last)).r, f.x), f.y);
+}
+
+void main() {
+    if (k.first != 0) {
+        lookAround();
+        return;
+    }
+    const ivec2 size = imageSize(result);
+    const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(at, size))) return;
+    const float noise = fract(52.9829189 * fract(dot(vec2(at), vec2(0.06711056, 0.00583715)))) - 0.5;
+    // Raised three times, the steps of an 8 bit picture would show in a smooth sky; the noise is one such step.
+    const vec3 c = linear(clamp(texelFetch(canvas, at, 0).rgb + noise / 255.0, 0.0, 1.0));
+    const float m = brightest(c);
+    const float x = clamp((m - 0.35) / 0.65, 0.0, 1.0);
+    float boost = 1.0;
+    if (x > 0.0) {
+        const float wide = smoothstep(0.35, 0.6, brightnessAround((vec2(at) + 0.5) / vec2(size)));
+        const float coloured = smoothstep(0.2, 0.5, 1.0 - min(c.r, min(c.g, c.b)) / m);
+        boost += (max(k.peak / k.paper, 1.0) - 1.0) * x * x * max(wide, coloured);
+    }
+    const mat3 to2020 = mat3(0.627404, 0.069097, 0.016391, 0.329283, 0.919540, 0.088013, 0.043313, 0.011362, 0.895595);
+    imageStore(result, at, vec4(pq(to2020 * c * boost * k.paper) + noise / 1023.0, 1.0));
+}

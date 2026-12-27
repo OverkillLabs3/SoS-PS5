@@ -45,6 +45,18 @@ add_custom_command(
         DEPENDS "${agcTextureDetileShaderSource}" glslang-standalone
         VERBATIM
 )
+set(agcHdrOutputShaderSource ${CMAKE_CURRENT_SOURCE_DIR}/Graphics/shaders/HdrOutput.comp)
+set(agcHdrOutputShaderSpv ${agcTextureDetileGeneratedDir}/HdrOutput.spv)
+set(agcHdrOutputShaderHeader ${agcTextureDetileGeneratedDir}/HdrOutput_spv.h)
+add_custom_command(
+        OUTPUT "${agcHdrOutputShaderHeader}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${agcTextureDetileGeneratedDir}"
+        COMMAND "$<TARGET_FILE:glslang-standalone>" -V --target-env vulkan1.1 -o "${agcHdrOutputShaderSpv}" "${agcHdrOutputShaderSource}"
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${agcHdrOutputShaderSpv} -DOUTPUT=${agcHdrOutputShaderHeader}
+        -DSYMBOL=HDR_OUTPUT_SPV -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_spirv.cmake"
+        DEPENDS "${agcHdrOutputShaderSource}" glslang-standalone
+        VERBATIM
+)
 
 set(agcDriverSources
         ${CMAKE_CURRENT_SOURCE_DIR}/Unimplemented.cpp
@@ -105,6 +117,8 @@ set(agcDriverSources
         ${CMAKE_CURRENT_SOURCE_DIR}/Execution/src/VulkanDevice.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Execution/src/AspectFit.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Execution/src/PresentationScaler.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/Execution/src/HdrOutput.cpp
+        ${agcHdrOutputShaderHeader}
         ${CMAKE_CURRENT_SOURCE_DIR}/Graphics/src/Draw.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Graphics/src/DepthSurface.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/Graphics/src/ColorTargetLayout.cpp
@@ -510,6 +524,8 @@ if(AGC_BUILD_VISUAL_TEST)
             Execution/src/VulkanDevice.cpp
             Execution/src/AspectFit.cpp
             Execution/src/PresentationScaler.cpp
+            Execution/src/HdrOutput.cpp
+            ${agcHdrOutputShaderHeader}
             Execution/src/GuestMemory.cpp
             Execution/src/BdaFeatures.cpp
             Graphics/src/Draw.cpp

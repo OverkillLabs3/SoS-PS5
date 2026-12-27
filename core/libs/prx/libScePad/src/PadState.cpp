@@ -103,7 +103,21 @@ void Pad::Initialize() {
     initialized = true;
 }
 
+namespace {
+void (*beforeRead)() = nullptr;
+std::mutex beforeReadMutex;
+}
+
+extern "C" void PadSetBeforeRead_nid_postfix(void (*before)()) {
+    std::lock_guard lock(beforeReadMutex);  // a read under way ends first
+    beforeRead = before;
+}
+
 PadData Pad::ReadState() {
+    {
+        std::lock_guard lock(beforeReadMutex);
+        if (beforeRead != nullptr) beforeRead();
+    }
     std::lock_guard lock(stateMutex);
     if (failure) std::rethrow_exception(failure);
     if (!initialized) throw std::runtime_error("Pad: read before initialization");

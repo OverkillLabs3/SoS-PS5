@@ -7,6 +7,7 @@
 #include "prx/libScePad/include/PadState.hpp"
 #include <array>
 #include <chrono>
+#include <mutex>
 #include <vector>
 
 class DisplayWindow;
@@ -25,6 +26,8 @@ public:
     ~PadInput();
     void HandleEvent(const SDL_Event& event, DisplayWindow& window);
     void Update();
+    // The controller as it is now, for the game's thread at the moment it reads it.
+    void Sample();
     void SetGameInputBlocked(bool blocked);
 
 private:
@@ -39,6 +42,7 @@ private:
     void applyOutput();
     void enableSensors();
 
+    std::recursive_mutex mutex;  // the window's thread and the game's
     std::vector<ScriptedPress> script;
     std::chrono::steady_clock::time_point scriptStart{};
     std::vector<std::chrono::steady_clock::time_point> scriptReleases;

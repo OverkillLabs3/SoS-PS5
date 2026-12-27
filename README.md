@@ -26,7 +26,12 @@ Closing the game window ends it within a few seconds. Logs are in the `logs` fol
 - The game's own x86-64 code runs directly on your CPU, with no CPU emulation. The PS5 system libraries and GPU commands are reimplemented through a compatibility layer, similar to Wine and DXVK
 - Playable from the logo through gameplay, with music and sound effects
 - About 60 FPS in menus and gameplay on our test PC (RTX 5070 Ti), with optional 120 FPS and unlocked frame rate in the launcher
+- HDR output: sun, fire and sparks use the brightness of an HDR screen, text and menus stay as they are
+- The controller is read at the moment the game asks for it, not a frame earlier
 - Keyboard and any XInput/DualSense/DualShock gamepad; saves are kept next to the game
+
+## HDR
+Switch HDR on in the Windows display settings, then **HDR** on the Display page of the launcher. **Normal brightness** sets how bright ordinary white and the menus are, **Highlights** how bright the brightest parts get. The game itself only knows ordinary brightness, so the highlights are extended from its picture. If HDR is off in Windows, the game looks as before.
 
 ## Controls
 Any XInput/DualSense/DualShock gamepad works. Keyboard, mouse and gamepad can be used at the same time.
