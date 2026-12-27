@@ -44,6 +44,8 @@ std::uint32_t VertexParameterScalarType(SpirvEmitterState& state, VertexInputSca
 std::uint32_t OutputVariableForExport(const SpirvEmitterState& state, const ExportInfo& exp);
 std::uint32_t ConstantU32(SpirvEmitterState& state, std::uint32_t value);
 std::uint32_t EmitSubgroupLocalInvocationId(SpirvEmitterState& state);
+std::uint32_t EmitSubgroupBallot(SpirvEmitterState& state, std::uint32_t predicate);
+std::uint32_t EmitSubgroupShuffle(SpirvEmitterState& state, std::uint32_t type, std::uint32_t value, std::uint32_t lane);
 [[noreturn]] void ExitDescriptorBindingFailure(const SpirvEmitterState& state, DescriptorBindingKind kind, std::uint32_t resource, const char* reason);
 std::uint32_t ResourceForDescriptor(const SpirvEmitterState& state, DescriptorBindingKind kind, std::uint32_t resource);
 std::uint32_t DescriptorElementPointer(SpirvEmitterState& state, std::uint32_t resultPtrType, std::uint32_t variableId, std::uint32_t arrayIndex, DescriptorBindingKind kind, std::uint32_t resource, const char* variableName);

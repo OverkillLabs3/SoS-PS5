@@ -12,6 +12,9 @@
 #include <psapi.h>
 #else
 #include <fstream>
+#ifdef __APPLE__
+#include "Aps5Mac.hpp"
+#endif
 #include <link.h>
 #include <mutex>
 #include <string_view>
@@ -110,7 +113,11 @@ int APS5_VABI sceKernelGetModuleInfoForUnwind(uint64_t addr, int flags, ModuleIn
       if (addr >= cached.start && addr < cached.end) { *info = cached.info; return 0; }
     }
   }
+#ifdef __APPLE__
+  auto maps = Aps5Mac::ProcessMaps();
+#else
   std::ifstream maps("/proc/self/maps");
+#endif
   if (!maps) throw std::runtime_error("sceKernelGetModuleInfoForUnwind: failed to open /proc/self/maps");
   std::string line;
   while (std::getline(maps, line)) {

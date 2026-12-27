@@ -100,6 +100,9 @@ public:
     void WriteBackBuffers();
 
     bool NeedsCompletion() const { return bda != nullptr || guestMemory.HasCopiedWrites(); }
+    // Whether the completion changes guest memory. Rectangle lists only have a fault report to look at.
+    bool CompletionWritesGuest() const { return WritesThroughTable() || guestMemory.HasCopiedWrites(); }
+    bool WritesThroughTable() const { return bda != nullptr && bda->HasTable(); }
 
     bool HasCopiedWrites() const { return guestMemory.HasCopiedWrites(); }
     bool HoldsLease() const { return guestMemory.HoldsLease(); }

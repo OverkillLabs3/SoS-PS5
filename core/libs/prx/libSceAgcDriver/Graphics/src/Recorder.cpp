@@ -1816,10 +1816,11 @@ void Recorder::KeepDrawSnapshot(std::uint64_t address, std::size_t bytes, std::u
     pool.bytes += size;
 }
 
-void Recorder::OnComplete(std::function<void()> action) {
+void Recorder::OnComplete(std::function<void()> action, bool writesGuest) {
     ensureOpen();
     open->completions.push_back(std::move(action));
     ++open->writeBackCompletionCount;
+    open->writesGuest |= writesGuest;
     writeBackCompletions.fetch_add(1, std::memory_order_acq_rel);
 }
 
@@ -2212,6 +2213,7 @@ void Recorder::AfterCompletions(std::uint64_t address, std::span<const std::byte
         std::lock_guard ringLock(writtenBackMutex);
         return writtenBackSequence;
     }();
+    batch.labelCompletions.push_back(batch.completions.size());
     batch.completions.push_back([this, address, copy = std::move(copy), sequence, storedOnGpu] {
         if (storedOnGpu && !always && !writtenBackSince(sequence, address, address + copy.size())) {
             completionStoresSkipped.fetch_add(1, std::memory_order_relaxed);
@@ -2236,6 +2238,50 @@ void Recorder::AfterCompletions(std::uint64_t address, std::span<const std::byte
     if (&batch == open.get() && activeRecorder == this && pendingLabelSince.load(std::memory_order_relaxed) == NoPendingLabel) {
         pendingLabelSince.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_release);
     }
+}
+
+void Recorder::RunAfterCompletions(std::function<void()> action) {
+    Require(open != nullptr || !inFlight.empty(), "no batch to append a completion to");
+    Batch& batch = open != nullptr ? *open : *inFlight.back();
+    batch.completions.push_back(std::move(action));
+    // Counted like a label: the queue worker then looks for finished batches also while it has nothing to do.
+    ++batch.completionLabelCount;
+    completionLabels.fetch_add(1, std::memory_order_acq_rel);
+}
+
+bool Recorder::RunLabelsAfter(std::uint64_t serial, std::function<void()> action) {
+    GuestMemory::AssertGpuLockHeld("Recorder::RunLabelsAfter");
+    if (open != nullptr || inFlight.empty()) return false;
+    // Labels that later packets add to the newest batch belong to the next frame. Only labels run early: the other
+    // completions look at what the GPU has written.
+    auto run = [this, last = inFlight.back()->serial, count = inFlight.back()->completions.size(), action = std::move(action)] {
+        std::vector<std::function<void()>> labels;
+        for (const auto& batch : inFlight) {
+            if (batch->serial > last) break;
+            for (const auto index : batch->labelCompletions) {
+                if (batch->serial == last && index >= count) break;
+                if (batch->completions[index]) labels.push_back(std::exchange(batch->completions[index], nullptr));
+            }
+        }
+        struct InCompletion {
+            InCompletion() { ++completionDepth; }
+            ~InCompletion() { --completionDepth; }
+        } inCompletion;
+        for (const auto& label : labels) label();
+        action();
+    };
+    Batch* gate = nullptr;
+    for (const auto& batch : inFlight) {
+        if (batch->serial == serial || batch->writesGuest) gate = batch.get();
+    }
+    if (gate == nullptr) {
+        run();
+        return true;
+    }
+    gate->completions.push_back(std::move(run));
+    ++gate->completionLabelCount;  // see RunAfterCompletions
+    completionLabels.fetch_add(1, std::memory_order_acq_rel);
+    return true;
 }
 
 void Recorder::NoteWrittenBack(std::uint64_t address, std::size_t bytes) {
@@ -2748,6 +2794,7 @@ void Recorder::finish(std::unique_ptr<Batch> batch, bool wait, int source) {
             ~InCompletion() { --completionDepth; }
         } inCompletion;
         for (auto& action : batch->completions) {
+            if (!action) continue;  // a label that RunLabelsAfter has stored
             try {
                 action();
             } catch (const std::exception& error) {

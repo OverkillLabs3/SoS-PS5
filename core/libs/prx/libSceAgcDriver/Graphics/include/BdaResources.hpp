@@ -14,6 +14,7 @@ public:
     VkDescriptorBufferInfo Table() const;
     VkDescriptorBufferInfo Fault() const;
     void CheckFault() const;
+    bool HasTable() const { return table != nullptr; }
 
     struct TableCacheStats {
         std::uint64_t hits = 0;

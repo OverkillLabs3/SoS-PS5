@@ -79,7 +79,7 @@ TValue read(const void* pointer, std::size_t offset) {
 // (sceKernelRtldSetApplicationHeapAPI / _init_env) never happens on Linux. Adopt the built-in
 // guest heap instead of aborting on the first allocation. Call with heapMutex held.
 void adoptUnregisteredApi() {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     if (heapApi[0] == nullptr && !heapFailure && !heapFinalized) heapApi = defaultApi();
 #endif
 }

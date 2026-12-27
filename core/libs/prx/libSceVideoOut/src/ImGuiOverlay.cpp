@@ -21,6 +21,16 @@ bool ShowInGameFpsAtLaunch() {
     return value != nullptr && std::strcmp(value, "1") == 0;
 }
 
+// ImGui places things in the units of the window. On a Mac those are points, two pixels wide on a Retina display.
+float PixelsPerPoint([[maybe_unused]] SDL_Window* window, [[maybe_unused]] std::uint32_t pixels) {
+#ifdef __APPLE__
+    int width = 0;
+    SDL_GetWindowSize(window, &width, nullptr);
+    if (width > 0 && pixels != 0) return static_cast<float>(pixels) / static_cast<float>(width);
+#endif
+    return 1.0f;
+}
+
 constexpr float kFontPixels = 18.0f;
 constexpr float kReferenceHeight = 1080.0f;
 constexpr float kMenuScale = 1.5f;
@@ -324,7 +334,8 @@ void ImGuiOverlay::Record(const AgcDriver::PresentationOverlayFrame& frame) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
-    const ImVec2 output(static_cast<float>(frame.extent.width), static_cast<float>(frame.extent.height));
+    const float density = PixelsPerPoint(window, frame.extent.width);
+    const ImVec2 output(static_cast<float>(frame.extent.width) / density, static_cast<float>(frame.extent.height) / density);
     menuTop = ImGui::GetFontSize() * kMarginFontRatio;
     if (performance != Performance::Hidden) menuTop += DrawPerformance(stats, NowMs(), performance == Performance::Expanded, output);
     if (open) drawMenu();
@@ -367,7 +378,7 @@ bool ImGuiOverlay::start(const AgcDriver::PresentationOverlayFrame& frame) {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NoMouseCursorChange;
-    const float scale = kMenuScale * std::clamp(static_cast<float>(frame.extent.height) / kReferenceHeight, 1.0f, 2.0f);
+    const float scale = kMenuScale * std::clamp(static_cast<float>(frame.extent.height) / kReferenceHeight, 1.0f, 2.0f) / PixelsPerPoint(window, frame.extent.width);
     ImFontConfig fontConfig;
     fontConfig.SizePixels = kFontPixels * scale;
     // The font of the launcher. It ships with Windows; elsewhere ImGui's own font does.

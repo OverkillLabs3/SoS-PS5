@@ -121,6 +121,7 @@ SpirvRequirements AnalyzeProgramRequirements(const IrProgram& program) {
                     requirements.functionLds = true;
                 }
                 if (sharedAccess == SharedAccess::Append || sharedAccess == SharedAccess::Consume) {
+                    requirements.crossesLanes = true;
                     requirements.subgroupBallot = true;
                     requirements.subgroupShuffle = true;
                     requirements.subgroupLocalInvocationId = true;
@@ -133,6 +134,7 @@ SpirvRequirements AnalyzeProgramRequirements(const IrProgram& program) {
             case IrOpcode::DppMoveU32:
             case IrOpcode::ReadFirstLane:
             case IrOpcode::ReadLane: {
+                requirements.crossesLanes = requirements.crossesLanes || inst->Opcode() != IrOpcode::ReadFirstLane;
                 requirements.subgroupBallot = true;
                 requirements.subgroupShuffle = true;
                 if (inst->Opcode() == IrOpcode::DppMoveU32) {
@@ -142,11 +144,13 @@ SpirvRequirements AnalyzeProgramRequirements(const IrProgram& program) {
             }
             case IrOpcode::DppUpdateU32:
             case IrOpcode::WriteLane: {
+                requirements.crossesLanes = true;
                 requirements.subgroupBallot = true;
                 requirements.subgroupLocalInvocationId = true;
                 break;
             }
             case IrOpcode::Permlane16U32: {
+                requirements.crossesLanes = true;
                 requirements.subgroupBallot = true;
                 requirements.subgroupShuffle = true;
                 requirements.subgroupLocalInvocationId = true;
@@ -154,11 +158,17 @@ SpirvRequirements AnalyzeProgramRequirements(const IrProgram& program) {
             }
             case IrOpcode::SwizzleU32:
             case IrOpcode::BpermuteU32: {
+                requirements.crossesLanes = true;
                 requirements.subgroupBallot = true;
                 requirements.subgroupShuffle = true;
                 requirements.subgroupLocalInvocationId = true;
                 break;
             }
+            case IrOpcode::BitCount32:
+            case IrOpcode::BitCount64:
+                // Counting the lanes of a mask, below the own one (v_mbcnt) or all.
+                requirements.crossesLanes = true;
+                break;
             case IrOpcode::LaneId:
                 requirements.subgroupLocalInvocationId = requirements.subgroupLocalInvocationId || program.Resources().stage != IrShaderStage::TessellationControl;
                 break;

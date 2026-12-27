@@ -107,6 +107,9 @@ static std::int64_t NativePwrite(int descriptor, const void* buf, std::size_t nb
 #include <sys/file.h>
 #include <sys/time.h>
 #include <dirent.h>
+#ifdef __APPLE__
+extern "C" ssize_t __getdirentries64(int descriptor, void* buffer, size_t bytes, long* position);
+#endif
 #include <sys/syscall.h>
 #include <vector>
 static int NativeRmdir(const std::filesystem::path& path) {
@@ -399,19 +402,31 @@ int APS5_VABI sceKernelGetdirentries(int fd, char* buf, int nbytes, int64_t* bas
     if (base < 0) return SceErrorFromErrno(errno);
     if (basep != nullptr) *basep = static_cast<int64_t>(base);
     std::vector<char> host(static_cast<std::size_t>(nbytes) < 4096 ? 4096 : static_cast<std::size_t>(nbytes));
+#ifdef __APPLE__
+    // A guest record is never larger than the one of macOS it comes from, so what fits in a buffer of the guest's
+    // size fits in the guest's: nothing is left over that would need a seek, which APFS directories do not promise.
+    using NativeEntry = struct dirent;
+    host.resize(static_cast<std::size_t>(nbytes));
+    long position = 0;
+    const auto read = ::__getdirentries64(fd, host.data(), host.size(), &position);
+#else
+    using NativeEntry = struct dirent64;
     const auto read = ::syscall(SYS_getdents64, fd, host.data(), host.size());
+#endif
     if (read < 0) return SceErrorFromErrno(errno);
     std::size_t written = 0;
     off_t resume = base;
     for (long offset = 0; offset < read;) {
-        const auto* entry = reinterpret_cast<const struct dirent64*>(host.data() + offset);
+        const auto* entry = reinterpret_cast<const NativeEntry*>(host.data() + offset);
         const auto nameLength = std::strlen(entry->d_name);
         const auto record = (GuestHeaderBytes + nameLength + 1 + 3) & ~std::size_t{3};
+#ifndef __APPLE__
         if (nameLength > GuestMaxName || written + record > static_cast<std::size_t>(nbytes)) {
             if (::lseek(fd, resume, SEEK_SET) < 0) return SceErrorFromErrno(errno);
             if (written != 0) return static_cast<int>(written);
             return nameLength > GuestMaxName ? static_cast<int>(0x80020000u | GUEST_ENAMETOOLONG) : SceErrorFromErrno(GUEST_EINVAL);
         }
+#endif
         char* out = buf + written;
         std::memset(out, 0, record);
         const auto fileNumber = static_cast<std::uint32_t>(entry->d_ino);
@@ -423,10 +438,16 @@ int APS5_VABI sceKernelGetdirentries(int fd, char* buf, int nbytes, int64_t* bas
         out[7] = static_cast<char>(nameBytes);
         std::memcpy(out + GuestHeaderBytes, entry->d_name, nameLength);
         written += record;
+#ifndef __APPLE__
         resume = entry->d_off;
+#endif
         offset += entry->d_reclen;
     }
+#ifdef __APPLE__
+    static_cast<void>(resume);
+#else
     if (::lseek(fd, resume, SEEK_SET) < 0) return SceErrorFromErrno(errno);
+#endif
     return static_cast<int>(written);
 }
 

@@ -1,3 +1,6 @@
+#ifdef __APPLE__
+#include "Aps5Mac.hpp"
+#endif
 #include "prx/libSceAgcDriver/Execution/include/CaptureTrace.hpp"
 #include "prx/common/StderrLog.hpp"
 #include "BdaAbi.hpp"
@@ -75,7 +78,13 @@ VkPresentModeKHR ChoosePresentMode(VkPhysicalDevice physical, VkSurfaceKHR surfa
     if (query(physical, surface, &count, nullptr) != VK_SUCCESS) return VK_PRESENT_MODE_FIFO_KHR;
     std::vector<VkPresentModeKHR> modes(count);
     if (query(physical, surface, &count, modes.data()) < 0) return VK_PRESENT_MODE_FIFO_KHR;
-    return std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end() ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+    if (std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end()) return VK_PRESENT_MODE_MAILBOX_KHR;
+#ifdef __APPLE__
+    // Metal has no mailbox. Immediate does not wait for the display either, and the window server still shows whole pictures
+    // of a window.
+    if (std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.end()) return VK_PRESENT_MODE_IMMEDIATE_KHR;
+#endif
+    return VK_PRESENT_MODE_FIFO_KHR;
 }
 
 using ResourceCache = Graphics::ResourceCache;
@@ -247,6 +256,7 @@ struct VulkanDevice::State {
     bool depthBiasClamp = false;
     bool occlusionQueryPrecise = false;
     VkDeviceSize hostImportAlignment = 0;
+    std::uint64_t frameEndSerial = 0;
     bool depthRangeUnrestricted = false;
     bool samplerAnisotropy = false;
     bool textureCompressionBC = false;
@@ -585,6 +595,9 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
     APS5_LOG_OUT("VulkanDevice constructor window=%p", static_cast<const void*>(window));
 #ifdef _WIN32
     state->library.handle = SDL_LoadObject("vulkan-1.dll");
+#elif defined(__APPLE__)
+    // SDL has loaded the same file for the window, see Aps5MacVulkanLibrary.
+    state->library.handle = SDL_LoadObject(Aps5Mac::Aps5MacVulkanLibrary());
 #else
     state->library.handle = SDL_LoadObject("libvulkan.so.1");
 #endif
@@ -624,6 +637,13 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
         create.enabledExtensionCount = static_cast<std::uint32_t>(instanceExtensions.size());
         create.ppEnabledExtensionNames = instanceExtensions.data();
     }
+#ifdef __APPLE__
+    // The loader hides MoltenVK from programs that do not say they know what a portability driver is.
+    instanceExtensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+    create.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    create.enabledExtensionCount = static_cast<std::uint32_t>(instanceExtensions.size());
+    create.ppEnabledExtensionNames = instanceExtensions.data();
+#endif
     check(state->InstanceFunction<PFN_vkCreateInstance>("vkCreateInstance")(&create, nullptr, &state->instance), "vkCreateInstance");
     APS5_LOG_OUT("Vulkan instance created instance=%p", reinterpret_cast<void*>(state->instance));
     if (window != nullptr) {
@@ -705,6 +725,7 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
     if ((state->subgroup.supportedOperations & VK_SUBGROUP_FEATURE_BASIC_BIT) != 0) {
         state->capabilities.push_back(spv::CapabilityGroupNonUniform);
         if ((state->subgroup.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0) state->capabilities.push_back(spv::CapabilityGroupNonUniformBallot);
+        if ((state->subgroup.supportedOperations & VK_SUBGROUP_FEATURE_VOTE_BIT) != 0) state->capabilities.push_back(spv::CapabilityGroupNonUniformVote);
         if ((state->subgroup.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT) != 0) state->capabilities.push_back(spv::CapabilityGroupNonUniformShuffle);
     }
     APS5_LOG_OUT("Selected GPU name=%s vendor=0x%x device=0x%x subgroup=%u", state->properties.deviceName, state->properties.vendorID, state->properties.deviceID, state->subgroup.subgroupSize);
@@ -737,7 +758,13 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
     meshFeatures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
     meshFeatures.meshShader = state->meshShader;
     VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR barycentricFeatures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR};
-    if (hasExtension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME)) {
+#ifdef __APPLE__
+    // MoltenVK reports the extension but cannot translate inputs per vertex (PerVertexKHR), which is what it is used for.
+    const bool barycentricUsable = false;
+#else
+    const bool barycentricUsable = true;
+#endif
+    if (barycentricUsable && hasExtension(VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME)) {
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &barycentricFeatures};
         state->InstanceFunction<PFN_vkGetPhysicalDeviceFeatures2>("vkGetPhysicalDeviceFeatures2")(selected, &features);
         state->fragmentShaderBarycentric = barycentricFeatures.fragmentShaderBarycentric == VK_TRUE;
@@ -749,6 +776,9 @@ VulkanDevice::VulkanDevice(const PresentationWindow* window) : state(std::make_u
         state->capabilities.push_back(spv::CapabilityFragmentBarycentricKHR);
         state->spirvExtensions.push_back("SPV_KHR_fragment_shader_barycentric");
     }
+#ifdef __APPLE__
+    if (hasExtension("VK_KHR_portability_subset")) deviceExtensions.push_back("VK_KHR_portability_subset");
+#endif
     deviceExtensions.push_back(VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME);
     state->capabilities.push_back(spv::CapabilitySignedZeroInfNanPreserve);
     state->spirvExtensions.push_back("SPV_KHR_float_controls");
@@ -1119,6 +1149,16 @@ void VulkanDevice::SubmitRecorded(bool reapFirst) {
 
     if (reapFirst && OpportunisticReap()) state->recorder->Reap();
     state->recorder->Submit();
+}
+
+bool VulkanDevice::RunAtFrameEnd(std::function<void()> action) {
+    if (!state->recorder || state->recorder->Idle()) return false;
+    auto& recorder = *state->recorder;
+    static const bool exact = std::getenv("APS5_EXACT_FRAME_END") != nullptr;
+    recorder.Submit();
+    const auto previous = std::exchange(state->frameEndSerial, recorder.LastSubmitted());
+    if (exact || !recorder.RunLabelsAfter(previous, action)) recorder.RunAfterCompletions(std::move(action));
+    return true;
 }
 
 bool VulkanDevice::CanWaitUnlocked() const {
@@ -2256,6 +2296,13 @@ ShaderRecompiler::SpirvTarget VulkanDevice::Target() const {
     ShaderRecompiler::SpirvTarget target{VK_API_VERSION_1_1, state->meshShader ? 0x00010400u : 0x00010300u, state->subgroup.subgroupSize, ShaderRecompiler::BdaAbi::Version, state->capabilities, state->spirvExtensions, false, {limits.maxComputeWorkGroupSize[0], limits.maxComputeWorkGroupSize[1], limits.maxComputeWorkGroupSize[2]}, limits.maxComputeWorkGroupInvocations, limits.maxComputeSharedMemorySize, {}, {}};
     target.fragmentShaderBarycentricEnabled = state->fragmentShaderBarycentric;
     target.nonConstantImageOffsets = state->maintenance8;
+#ifdef __APPLE__
+    static const bool exactMath = std::getenv("APS5_EXACT_MATH") != nullptr;
+    target.exactFragmentMath = exactMath;
+    static const bool fragmentLanes = std::getenv("APS5_FRAGMENT_LANES") != nullptr;
+    target.fragmentLanes = fragmentLanes || (state->subgroup.supportedOperations & VK_SUBGROUP_FEATURE_VOTE_BIT) == 0;
+#endif
+    target.vertexSubgroups = (state->subgroup.supportedStages & VK_SHADER_STAGE_VERTEX_BIT) != 0;
     if (state->meshShader) {
         const auto& mesh = state->meshLimits;
         target.mesh = ShaderRecompiler::MeshTargetLimits{{mesh.maxMeshWorkGroupSize[0], mesh.maxMeshWorkGroupSize[1], mesh.maxMeshWorkGroupSize[2]}, mesh.maxMeshWorkGroupInvocations, std::min(mesh.maxMeshSharedMemorySize, mesh.maxMeshPayloadAndSharedMemorySize), mesh.maxMeshOutputVertices, mesh.maxMeshOutputPrimitives, mesh.maxMeshOutputComponents, std::min(mesh.maxMeshOutputMemorySize, mesh.maxMeshPayloadAndOutputMemorySize), mesh.meshOutputPerVertexGranularity, mesh.meshOutputPerPrimitiveGranularity};
@@ -3043,11 +3090,14 @@ void VulkanDevice::recordDispatch(RecordedDispatch& record) {
 
         auto writers = state->copiedWriters;
         auto kept = record.resources;
+        // The console clears depth by filling the metadata. No program looks at that memory.
+        const auto& written = resources.GpuWrites();
+        const bool writesGuest = resources.WritesThroughTable() || (resources.HasCopiedWrites() && !std::all_of(written.begin(), written.end(), [](const auto& range) { return Graphics::IsDepthMetadata(range.first, static_cast<std::size_t>(range.second - range.first)); }));
         recorder.OnComplete([kept, writers] {
 
             writers->erase(std::remove(writers->begin(), writers->end(), kept), writers->end());
             kept->WriteBackBuffers();
-        });
+        }, writesGuest);
 
         writers->push_back(kept);
     }

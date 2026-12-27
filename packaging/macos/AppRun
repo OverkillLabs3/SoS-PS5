@@ -1,0 +1,70 @@
+#!/bin/bash
+# Inside "Sons of Sparta.app" (Contents/Resources/AppRun). Without options it opens the launcher, the same one as on Linux.
+#
+#   --play          start the game with the saved settings, without the launcher. Its Play button does the same.
+#   --game FOLDER   use this game folder and remember it
+#   --prepare-only  prepare the game and stop
+#
+# Nothing is written inside the app or in the game folder. Everything is in SOS_DATA_DIR, by default
+# ~/Library/Application Support/SonsOfSparta-PS5: launcher.ini, game-folder, logs, and the prepared game with the saves.
+set -uo pipefail
+resources=$(cd -- "$(dirname -- "$0")" && pwd)
+support=${SOS_DATA_DIR:-$HOME/Library/Application Support/SonsOfSparta-PS5}
+remembered=$support/game-folder
+prepared=$support/prepared
+title='Sons of Sparta'
+
+fail() {
+    echo "$title: $1" >&2
+    [ -n "${SOS_NO_DIALOGS:-}" ] || osascript - "$title" "$1" >/dev/null 2>&1 <<'OSA'
+on run arguments
+    display alert (item 1 of arguments) message (item 2 of arguments)
+end run
+OSA
+    exit 1
+}
+
+game=
+mode=launcher
+while [ $# -gt 0 ]; do
+    case $1 in
+        --play) mode=play ;;
+        --game) shift; game=${1:-} ;;
+        --prepare-only) mode=prepare ;;
+        -psn_*) ;;
+        *) echo "unknown option $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+mkdir -p "$support/logs" || fail "Cannot write to $support"
+[ -z "$game" ] || printf '%s\n' "$game" > "$remembered"
+# 1920 x 1080 to begin with: the game's own default is 4K, far too much for most Macs.
+[ -e "$support/launcher.ini" ] || printf '[display]\nresolution=1080\n' > "$support/launcher.ini"
+
+arch -x86_64 /usr/bin/true 2>/dev/null ||
+    fail 'This game needs Rosetta 2. Install it in Terminal with: softwareupdate --install-rosetta'
+# /usr/bin/python3 only works with Apple's Command Line Tools (or Xcode).
+xcode-select -p >/dev/null 2>&1 ||
+    fail "This version needs Apple's Command Line Tools. Install them in Terminal with: xcode-select --install"
+
+if [ "$mode" = launcher ]; then
+    export LAUNCHER_ROOT=$support LAUNCHER_DATA=$resources/launcher LAUNCHER_START=$resources/start-game
+    exec "$resources/launcher/launcher"
+fi
+
+echo "$title $(cat "$resources/version.txt"), macOS $(sw_vers -productVersion), $(sysctl -n machdep.cpu.brand_string)"
+[ -n "$game" ] || IFS= read -r game < "$remembered" 2>/dev/null || true
+[ -f "$game/eboot.bin" ] || [ -f "$game/eboot.elf" ] || { echo "$title: there is no eboot.bin in '$game'" >&2; exit 1; }
+echo "game folder $game"
+
+tool() {
+    local command=$1
+    shift
+    PYTHONPATH="$resources/tools" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -u -m sos_linux "$command" \
+        --dump "$game" --out "$prepared" --build "$resources/engine" "$@"
+}
+
+tool prepare || exit 1
+[ "$mode" = play ] || exit 0
+tool launch --headless-start --launcher-ini "$support/launcher.ini"

@@ -19,7 +19,38 @@ namespace ShaderRecompiler
 
     }
 
+    std::uint32_t EmitSubgroupBallot(SpirvEmitterState& state, std::uint32_t predicate) {
+        const auto type = TypeU32Vector(state, 4u);
+        const auto ballot = state.module.AllocateId();
+        if (state.singleLane) {
+            const auto zero = ConstantU32(state, 0u);
+            auto bit = state.module.AllocateId();
+            state.module.AddFunction(spv::OpSelect, TypeU32(state), bit, predicate, ConstantU32(state, 1u), zero);
+            if (state.votes) {
+                const auto any = state.module.AllocateId();
+                const auto anyBit = state.module.AllocateId();
+                const auto both = state.module.AllocateId();
+                state.module.AddFunction(spv::OpGroupNonUniformAny, TypeBool(state), any, ConstantU32(state, spv::ScopeSubgroup), predicate);
+                state.module.AddFunction(spv::OpSelect, TypeU32(state), anyBit, any, ConstantU32(state, 2u), zero);
+                state.module.AddFunction(spv::OpBitwiseOr, TypeU32(state), both, bit, anyBit);
+                bit = both;
+            }
+            state.module.AddFunction(spv::OpCompositeConstruct, type, ballot, bit, zero, zero, zero);
+            return ballot;
+        }
+        state.module.AddFunction(spv::OpGroupNonUniformBallot, type, ballot, ConstantU32(state, spv::ScopeSubgroup), predicate);
+        return ballot;
+    }
+
+    std::uint32_t EmitSubgroupShuffle(SpirvEmitterState& state, std::uint32_t type, std::uint32_t value, std::uint32_t lane) {
+        if (state.singleLane) return value;
+        const auto result = state.module.AllocateId();
+        state.module.AddFunction(spv::OpGroupNonUniformShuffle, type, result, ConstantU32(state, spv::ScopeSubgroup), value, lane);
+        return result;
+    }
+
     std::uint32_t EmitSubgroupLocalInvocationId(SpirvEmitterState& state) {
+        if (state.singleLane) return ConstantU32(state, 0u);
         if (state.subgroupLocalInvocationIdVariable == 0) {
             FailEmit("SubgroupLocalInvocationId was not declared before function emission");
         }
@@ -155,8 +186,6 @@ namespace ShaderRecompiler
     }
 
     std::uint32_t EmitSubgroupLaneActiveBool(SpirvEmitterState& state, std::uint32_t lane) {
-        const auto activeBallot = state.module.AllocateId();
-        state.module.AddFunction(spv::OpGroupNonUniformBallot, TypeU32Vector(state, 4), activeBallot, ConstantU32(state, spv::ScopeSubgroup), ConstantBool(state, true));
-        return EmitBallotLaneActiveBool(state, activeBallot, lane);
+        return EmitBallotLaneActiveBool(state, EmitSubgroupBallot(state, ConstantBool(state, true)), lane);
     }
 }

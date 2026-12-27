@@ -8,6 +8,7 @@
 #include <string>
 
 #include "SDL.h"
+#include "prx/libSceVideoOut/include/WindowThread.hpp"
 #include "prx/libSceVideoOut/include/PadInput.hpp"
 #include "prx/libSceKeyboard/include/KeyboardState.hpp"
 #include "prx/libSceVideoOut/include/DisplayWindow.hpp"
@@ -235,7 +236,7 @@ void PadInput::applyOutput() {
 }
 
 void PadInput::setMouseMode(bool enabled) {
-    if (SDL_SetRelativeMouseMode(enabled ? SDL_TRUE : SDL_FALSE) != 0) throw std::runtime_error(std::string("Pad: relative mouse mode failed: ") + SDL_GetError());
+    OnWindowThread([&] { if (SDL_SetRelativeMouseMode(enabled ? SDL_TRUE : SDL_FALSE) != 0) throw std::runtime_error(std::string("Pad: relative mouse mode failed: ") + SDL_GetError()); });
     int deltaX = 0;
     int deltaY = 0;
     SDL_GetRelativeMouseState(&deltaX, &deltaY);

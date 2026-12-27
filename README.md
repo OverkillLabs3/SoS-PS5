@@ -194,6 +194,15 @@ The engine reads **`APS5_FPS_CAP`** at the first flip: a number, accepted only b
 59.94 Hz on a 60 Hz mode. The value is read once, so set it before starting. On Windows the same variable can be
 given through `debug_env.txt` next to the launcher, whose `KEY=VALUE` lines are loaded into the environment.
 
+## macOS
+A first test version runs on Apple silicon under Rosetta 2, with Vulkan through MoltenVK. It reaches the main menu and the first level at 1920 x 1080 on a MacBook Air M1, with about 60 frames per second in the first boss fight, and brings the same launcher. How it works is in [core/macos/README.md](core/macos/README.md), and `packaging/macos/package.sh` makes the app and its disk image from a finished build:
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
+ninja -C build aps5mac sos-mac libs relinker
+SOS_VULKAN_DIR=<folder with the Vulkan loader and MoltenVK> SOS_SDL3_LIBRARY=<libSDL3.0.dylib> SOS_SDL3_INCLUDE=<folder with SDL3/SDL.h> bash packaging/macos/package.sh
+```
+
 ## License
 
 GNU General Public License version 2. Parts of the code derive from other GPL projects and keep their original notices in the source files.

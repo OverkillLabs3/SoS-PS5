@@ -79,7 +79,12 @@ struct PthreadAttrPrivate {
 // Guest exception delivery on Linux uses a host real-time signal; every guest thread must allow it
 // (a thread that blocks it would never receive the raise, and the title's stop-the-world would hang).
 #ifndef _WIN32
+#ifdef __APPLE__
+// macOS has no real-time signals.
+inline int GuestExceptionSignal() { return SIGUSR2; }
+#else
 inline int GuestExceptionSignal() { return SIGRTMIN + 1; }
+#endif
 
 inline void AllowGuestExceptionSignal() {
     sigset_t set;

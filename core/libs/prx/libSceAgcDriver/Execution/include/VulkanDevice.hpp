@@ -135,6 +135,10 @@ public:
 
     static bool TemplateDataRefresh();
 
+    // The end of a frame: submits what is recorded and runs the action when the GPU is done with it, or already when it
+    // is done with the frame before if nothing speaks against it (Recorder::RunLabelsAfter). False when the GPU is idle.
+    bool RunAtFrameEnd(std::function<void()> action);
+
     enum class RecipeEvent { Restart, Attach };
     enum class RecipeKind : std::size_t { Dispatch, Indirect, Draw };
     static void NoteRecipe(RecipeEvent event, bool indirect);

@@ -734,6 +734,24 @@ State DecodeState(const QueueState& queue) {
     intersect(result.scissor, cx, 0x81, false);
     intersect(result.scissor, cx, 0x90, false);
     if ((read(cx, 0x292) & 2u) != 0) intersect(result.scissor, cx, 0x94, false);
+#ifdef __APPLE__
+    if (!result.hasColorTarget && !result.depth) {
+        // Without attachments the extent is the screen register, 16384 x 16384 as a rule. Apple's GPUs work in tiles and go
+        // through all of them, so the pass is only as big as what the scissor and, for triangles, the viewport let through.
+        auto& area = result.scissor;
+        double right = static_cast<double>(area.offset.x) + area.extent.width;
+        double bottom = static_cast<double>(area.offset.y) + area.extent.height;
+        const bool triangles = result.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST || result.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || result.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
+        if (triangles) {
+            right = std::min(right, std::ceil(static_cast<double>(result.viewport.x) + result.viewport.width));
+            bottom = std::min(bottom, std::ceil(std::max<double>(result.viewport.y, static_cast<double>(result.viewport.y) + result.viewport.height)));
+        }
+        if (right > area.offset.x && bottom > area.offset.y) {
+            area.extent = {static_cast<std::uint32_t>(right - area.offset.x), static_cast<std::uint32_t>(bottom - area.offset.y)};
+            result.renderExtent = {static_cast<std::uint32_t>(right), static_cast<std::uint32_t>(bottom)};
+        }
+    }
+#endif
     APS5_LOG_OUT_DEBUG("Scissor offset=(%d,%d) extent=%ux%u", result.scissor.offset.x, result.scissor.offset.y, result.scissor.extent.width, result.scissor.extent.height);
     result.blends.assign(slotCount, VkPipelineColorBlendAttachmentState{});
     for (const auto& color : result.colors) {

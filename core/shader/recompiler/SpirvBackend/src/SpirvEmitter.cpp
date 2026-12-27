@@ -104,19 +104,39 @@ std::uint32_t SpirvValueEmitContext::HalfArg(const IrValue& inst, std::size_t in
     return half == this->half ? Arg(inst, index) : otherHalf->Arg(inst, index);
 }
 
+namespace {
+
+// The mask a pixel shader starts with: every lane that is not a helper.
+bool IsInitialPixelMask(const IrValue* predicate) {
+    const auto* equal = predicate != nullptr ? predicate->Resolve() : nullptr;
+    if (equal == nullptr || equal->Opcode() != IrOpcode::IEqual32) return false;
+    const auto* builtin = equal->Argument(0) != nullptr ? equal->Argument(0)->Resolve() : nullptr;
+    if (builtin == nullptr || builtin->Opcode() != IrOpcode::GetBuiltin) return false;
+    const auto* kind = builtin->Argument(0) != nullptr ? builtin->Argument(0)->Resolve() : nullptr;
+    return kind != nullptr && kind->HasImmediate() && kind->ImmediateU32() == static_cast<std::uint32_t>(StageInputKind::HelperInvocation);
+}
+
+}
+
 std::uint32_t SpirvValueEmitContext::Ballot(const IrValue* predicate) {
     const auto ballotType = TypeU32Vector(state, 4u);
-    const auto scope = ConstantU32(state, spv::ScopeSubgroup);
-    const auto low = state.module.AllocateId();
-    state.module.AddFunction(spv::OpGroupNonUniformBallot, ballotType, low, scope, otherHalf == nullptr || half == 0u ? Def(predicate) : otherHalf->Def(predicate));
+    if (state.votes && IsInitialPixelMask(predicate)) {
+        // Some lane always is a real pixel. As a constant this makes WQM of the mask a constant too.
+        const auto bits = state.module.AllocateId();
+        const auto mask = state.module.AllocateId();
+        const auto zero = ConstantU32(state, 0u);
+        state.module.AddFunction(spv::OpSelect, TypeU32(state), bits, Def(predicate), ConstantU32(state, 3u), ConstantU32(state, 2u));
+        state.module.AddFunction(spv::OpCompositeConstruct, ballotType, mask, bits, zero, zero, zero);
+        return mask;
+    }
+    const auto low = EmitSubgroupBallot(state, otherHalf == nullptr || half == 0u ? Def(predicate) : otherHalf->Def(predicate));
     if (otherHalf == nullptr) {
         return low;
     }
-    const auto high = state.module.AllocateId();
+    const auto high = EmitSubgroupBallot(state, half == 1u ? Def(predicate) : otherHalf->Def(predicate));
     const auto lowWord = state.module.AllocateId();
     const auto highWord = state.module.AllocateId();
     const auto ballot = state.module.AllocateId();
-    state.module.AddFunction(spv::OpGroupNonUniformBallot, ballotType, high, scope, half == 1u ? Def(predicate) : otherHalf->Def(predicate));
     state.module.AddFunction(spv::OpCompositeExtract, TypeU32(state), lowWord, low, 0u);
     state.module.AddFunction(spv::OpCompositeExtract, TypeU32(state), highWord, high, 0u);
     state.module.AddFunction(spv::OpCompositeConstruct, ballotType, ballot, lowWord, highWord, ConstantU32(state, 0u), ConstantU32(state, 0u));
@@ -124,6 +144,7 @@ std::uint32_t SpirvValueEmitContext::Ballot(const IrValue* predicate) {
 }
 
 std::uint32_t SpirvValueEmitContext::FirstLane(std::uint32_t ballot) {
+    if (state.singleLane) return ConstantU32(state, 0u);
     if (otherHalf == nullptr) {
         const auto result = state.module.AllocateId();
         state.module.AddFunction(spv::OpGroupNonUniformBallotFindLSB, TypeU32(state), result, ConstantU32(state, spv::ScopeSubgroup), ballot);
@@ -146,18 +167,12 @@ std::uint32_t SpirvValueEmitContext::FirstLane(std::uint32_t ballot) {
 
 std::uint32_t SpirvValueEmitContext::Shuffle(const IrValue& inst, std::size_t index, std::uint32_t lane) {
     const auto type = TypeId(state, inst.Argument(index)->Type());
-    const auto scope = ConstantU32(state, spv::ScopeSubgroup);
-    const auto low = state.module.AllocateId();
-    if (otherHalf == nullptr) {
-        state.module.AddFunction(spv::OpGroupNonUniformShuffle, type, low, scope, Arg(inst, index), lane);
-        return low;
-    }
+    if (otherHalf == nullptr) return EmitSubgroupShuffle(state, type, Arg(inst, index), lane);
     const auto physicalLane = EmitBinaryU32(state, spv::OpBitwiseAnd, lane, ConstantU32(state, 31u));
-    const auto high = state.module.AllocateId();
     const auto inHigh = state.module.AllocateId();
     const auto value = state.module.AllocateId();
-    state.module.AddFunction(spv::OpGroupNonUniformShuffle, type, low, scope, HalfArg(inst, index, 0u), physicalLane);
-    state.module.AddFunction(spv::OpGroupNonUniformShuffle, type, high, scope, HalfArg(inst, index, 1u), physicalLane);
+    const auto low = EmitSubgroupShuffle(state, type, HalfArg(inst, index, 0u), physicalLane);
+    const auto high = EmitSubgroupShuffle(state, type, HalfArg(inst, index, 1u), physicalLane);
     state.module.AddFunction(spv::OpINotEqual, TypeBool(state), inHigh, EmitBinaryU32(state, spv::OpBitwiseAnd, lane, ConstantU32(state, 32u)), ConstantU32(state, 0u));
     state.module.AddFunction(spv::OpSelect, type, value, inHigh, high, low);
     return value;
@@ -240,6 +255,22 @@ std::vector<std::uint32_t> SpirvEmitter::Emit(const IrProgram& program, const Sh
     state.nonConstantImageOffsets = target.nonConstantImageOffsets;
     const auto* workgroup = ShaderWorkgroupInputFor(state);
     state.laneCount = workgroup != nullptr && program.WaveSize() == 64u && workgroup->hostSubgroupSize == 32u ? 2u : 1u;
+    const auto stage = program.Resources().stage;
+    if (!target.vertexSubgroups && stage != IrShaderStage::Compute && stage != IrShaderStage::Pixel && stage != IrShaderStage::Mesh) {
+        state.singleLane = true;
+        state.requirements.subgroupBallot = false;
+        state.requirements.subgroupShuffle = false;
+        state.requirements.subgroupLocalInvocationId = false;
+    }
+    if (!target.fragmentLanes && stage == IrShaderStage::Pixel && !state.requirements.crossesLanes) {
+        state.singleLane = true;
+        state.votes = true;
+        state.requirements.subgroupVote = state.requirements.subgroupBallot;
+        state.requirements.subgroupBallot = false;
+        state.requirements.subgroupShuffle = false;
+        state.requirements.subgroupLocalInvocationId = false;
+    }
+    if (!target.exactFragmentMath && (stage == IrShaderStage::Pixel || stage == IrShaderStage::Compute)) state.exactMath = false;
     if (state.laneCount == 2u) state.sharedLaneValues = WaveUniformValues(program);
     if (program.Resources().stage == IrShaderStage::Compute && workgroup != nullptr) {
 

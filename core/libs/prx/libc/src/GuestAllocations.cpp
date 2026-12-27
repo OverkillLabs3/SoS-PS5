@@ -296,7 +296,7 @@ void GuestAllocationsRemove_nid_postfix(void* mutation, const void* pointer) {
 namespace {
 
 std::map<std::uint64_t, std::shared_ptr<const Range>> replaceRange(const void* pointer, std::size_t bytes, bool remove, bool readable, bool writable) {
-    const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+    const std::uint64_t address = reinterpret_cast<std::uintptr_t>(pointer);
     require(bytes != 0 && bytes <= std::numeric_limits<std::uint64_t>::max() - address, "invalid guest protection or unmap range");
     require(!writable || readable, "writable guest allocation must be readable");
     const auto end = address + bytes;

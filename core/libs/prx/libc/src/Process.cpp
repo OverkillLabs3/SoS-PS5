@@ -55,7 +55,7 @@ extern "C" void LibcRequestShutdown_nid_postfix() {
 extern "C" void LibcRequestExit_nid_postfix(int code) {
     if (exitRequested.exchange(true)) return;
     LibcRequestShutdown_nid_postfix();
-#ifdef _WIN32
+#ifndef __linux__
     std::thread([code] { LibcExit_nid_no_patch(code); }).detach();
 #else
     // The window was closed: the game's own threads still run, so its destructors and exit handlers must not. They would free what those
@@ -132,7 +132,15 @@ extern "C" {
     exitRequested.store(true);
     if (exitStarted.exchange(true)) LibcAwaitExit_nid_postfix();
     LibcRunShutdown_nid_postfix();
+#ifdef __APPLE__
+    // Everything that has to happen has happened in there. The destructors after it would take locks away from guest
+    // threads that still run, and a destroyed lock is an error on macOS where Linux carries on.
+    aps5::LogFlush(aps5::LogStdErr);
+    std::fflush(nullptr);
+    std::_Exit(code);
+#else
     std::exit(code);
+#endif
 }
 
 void APS5_VABI exit_nid_postfix(int code) {

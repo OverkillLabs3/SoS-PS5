@@ -41,8 +41,21 @@ add_subdirectory(${LIBC_DIR} ${CMAKE_CURRENT_BINARY_DIR}/prx/libc)
 target_include_directories(libc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 configure_windows_unwind(libc)
 option(ANYPS5_BSYMBOLIC_PRX "Bind each host library's own exports locally (upstream issue #476)" OFF)
-if(NOT WIN32 AND ANYPS5_BSYMBOLIC_PRX)
+if(NOT WIN32 AND NOT APPLE AND ANYPS5_BSYMBOLIC_PRX)
     target_link_options(libc PRIVATE -Wl,-Bsymbolic)
+endif()
+
+# macOS: the libraries find each other in their own folder and share libaps5mac, see core/macos.
+function(configure_macos target)
+    if(APPLE)
+        target_link_libraries(${target} PRIVATE aps5mac)
+        set_target_properties(${target} PROPERTIES INSTALL_NAME_DIR "@rpath" INSTALL_RPATH "@loader_path" BUILD_WITH_INSTALL_RPATH ON)
+    endif()
+endfunction()
+configure_macos(libc)
+if(APPLE)
+    # For the type information of the C++ runtime's own classes, which libc++ does not pass on.
+    target_link_libraries(libc PRIVATE c++abi)
 endif()
 
 set(UNPATCHED_DIR ${CMAKE_CURRENT_BINARY_DIR}/libs/unpatched)
@@ -77,12 +90,16 @@ if(WIN32)
 endif()
 
 set(LIBC_UNPATCHED ${UNPATCHED_DIR}/libc.prx)
+# macOS: Mach-O keeps its symbol names, the loader (core/macos) computes the NIDs when it loads a library.
+if(NOT APPLE)
+    set(LIBC_PATCH_COMMAND COMMAND $<TARGET_FILE:nid_patcher> libc ${PATCHED_DIR}/libc.prx)
+endif()
 set(LIBC_PATCHED ${PATCHED_DIR}/libc.prx)
 
 add_custom_command(
         OUTPUT ${LIBC_PATCHED}
         COMMAND ${CMAKE_COMMAND} -E copy ${LIBC_UNPATCHED} ${LIBC_PATCHED}
-        COMMAND $<TARGET_FILE:nid_patcher> libc ${LIBC_PATCHED}
+        ${LIBC_PATCH_COMMAND}
         DEPENDS nid_patcher libc ${LIBC_UNPATCHED}
         COMMENT "Patching NIDs for libc"
 )
@@ -109,7 +126,7 @@ foreach(LIB_DIR ${LIBS_DIRS})
             add_library(${LIB_NAME} SHARED EXCLUDE_FROM_ALL ${LIB_DIR}/Export.cpp)
             target_include_directories(${LIB_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
             configure_windows_unwind(${LIB_NAME})
-            if(NOT WIN32 AND ANYPS5_BSYMBOLIC_PRX)
+            if(NOT WIN32 AND NOT APPLE AND ANYPS5_BSYMBOLIC_PRX)
                 target_link_options(${LIB_NAME} PRIVATE -Wl,-Bsymbolic)
             endif()
         endif()
@@ -118,6 +135,10 @@ foreach(LIB_DIR ${LIBS_DIRS})
             target_link_libraries(${LIB_NAME} PRIVATE libc)
         else()
             target_link_libraries(${LIB_NAME} PRIVATE libkernel libc)
+        endif()
+        configure_macos(${LIB_NAME})
+        if(APPLE AND LIB_NAME STREQUAL "libSceAgcDriver")
+            target_compile_options(${LIB_NAME} PRIVATE "SHELL:-include ${CMAKE_SOURCE_DIR}/core/macos/include/AtomicSharedPtr.hpp")
         endif()
         # The two libraries on the path of every draw, see tls/EmulatedTls.cpp.
         if(MINGW AND LIB_NAME MATCHES "^(libkernel|libSceAgcDriver)$")
@@ -143,11 +164,14 @@ foreach(LIB_DIR ${LIBS_DIRS})
 
         set(UNPATCHED_FILE ${UNPATCHED_DIR}/${LIB_NAME}.prx)
         set(PATCHED_FILE ${PATCHED_DIR}/${LIB_NAME}.prx)
+        if(NOT APPLE)
+            set(LIB_PATCH_COMMAND COMMAND $<TARGET_FILE:nid_patcher> ${LIB_NAME} --preserve-exports "${LIBC_UNPATCHED}" "${PATCHED_FILE}")
+        endif()
 
         add_custom_command(
                 OUTPUT ${PATCHED_FILE}
                 COMMAND ${CMAKE_COMMAND} -E copy ${UNPATCHED_FILE} ${PATCHED_FILE}
-                COMMAND $<TARGET_FILE:nid_patcher> ${LIB_NAME} --preserve-exports "${LIBC_UNPATCHED}" "${PATCHED_FILE}"
+                ${LIB_PATCH_COMMAND}
                 DEPENDS nid_patcher ${LIB_NAME} ${UNPATCHED_FILE} ${LIBC_UNPATCHED}
                 COMMENT "Patching NIDs for ${LIB_NAME}"
         )

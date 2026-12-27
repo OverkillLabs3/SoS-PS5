@@ -1414,10 +1414,10 @@ void keepRecordedDraw(Recorder& recorder, const std::shared_ptr<ShaderResources>
         recorder.OnComplete([resources, writers] {
             writers->erase(std::remove(writers->begin(), writers->end(), resources), writers->end());
             resources->WriteBackBuffers();
-        });
+        }, resources->CompletionWritesGuest());
         writers->push_back(resources);
     } else if (completion) {
-        recorder.OnComplete([resources] { resources->WriteBackBuffers(); });
+        recorder.OnComplete([resources] { resources->WriteBackBuffers(); }, resources->CompletionWritesGuest());
     }
     for (const auto& resident : residents) {
         if (resident != nullptr) resident->MarkDirty();

@@ -18,10 +18,13 @@
 #include <system_error>
 #include <vector>
 
-#if defined(__linux__)
+#if !defined(_WIN32)
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include "Aps5Mac.hpp"
+#endif
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -140,12 +143,24 @@ namespace {
 
 constexpr int GuestMapFixedFlag = 0x10;
 
-#if defined(__linux__)
+#if !defined(_WIN32)
+void* MapExclusive(void* addr, size_t len, int prot) {
+#ifdef __APPLE__
+    return Aps5Mac::Aps5MacMapExclusive(addr, len, prot);
+#else
+    return mmap(addr, len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
+}
+
 void* MapAtOrAbove(std::uintptr_t start, size_t len, int prot, size_t alignment) {
     constexpr std::uintptr_t UserLimit = 0x7fff00000000ull;
     for (int attempt = 0; attempt < 8; ++attempt) {
         std::vector<std::pair<std::uintptr_t, std::uintptr_t>> used;
+#ifdef __APPLE__
+        auto maps = Aps5Mac::ProcessMaps();
+#else
         std::ifstream maps("/proc/self/maps");
+#endif
         std::string line;
         while (std::getline(maps, line)) {
             std::istringstream fields(line);
@@ -161,7 +176,7 @@ void* MapAtOrAbove(std::uintptr_t start, size_t len, int prot, size_t alignment)
             candidate = (end + alignment - 1) & ~(static_cast<std::uintptr_t>(alignment) - 1);
         }
         if (candidate + len > UserLimit || candidate + len < candidate) throw std::runtime_error("No free range above the mapping address hint");
-        void* result = mmap(reinterpret_cast<void*>(candidate), len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+        void* result = MapExclusive(reinterpret_cast<void*>(candidate), len, prot);
         if (result != MAP_FAILED) return result;
         if (errno != EEXIST) throw std::system_error(errno, std::generic_category(), "Hinted mmap failed");
     }
@@ -241,7 +256,11 @@ public:
         section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_EXECUTE_READWRITE, static_cast<DWORD>(size >> 32), static_cast<DWORD>(size), nullptr);
         if (!section) throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "create direct memory backing");
 #else
+#ifdef __APPLE__
+        file = Aps5Mac::Aps5MacMemoryFile();
+#else
         file = memfd_create("direct memory", MFD_CLOEXEC);
+#endif
         if (file < 0) throw std::system_error(errno, std::generic_category(), "create direct memory backing");
         if (ftruncate(file, static_cast<off_t>(bytes)) != 0) {
             const int error = errno;
@@ -320,7 +339,7 @@ void ValidatePhysicalRange(std::uint64_t phys, std::size_t len) {
     }
 }
 
-#if defined(__linux__)
+#if !defined(_WIN32)
 void WatchMapping(std::uintptr_t address, std::size_t len) {
     GuestWriteWatch::GuestWriteWatchRegister_nid_postfix(reinterpret_cast<const void*>(address), len);
     const auto end = address + len;
@@ -354,7 +373,7 @@ void AddMapping(std::uintptr_t address, std::size_t len, std::uint64_t phys, int
         g_directMappings.emplace(address + offset, DirectMapping{address + offset + bytes, phys + offset, page.backing->MemoryType(), page.backing});
         offset += bytes;
     }
-#if defined(__linux__)
+#if !defined(_WIN32)
     WatchMapping(address, len);
 #endif
 }
@@ -386,8 +405,14 @@ bool RemapFixedIntoRegistered(GuestAllocations::Mutation& mutation, void* addr, 
 }
 
 void Unmap(void* addr, size_t len) {
-#if defined(__linux__)
+#if !defined(_WIN32)
+#ifdef __APPLE__
+    // First, because it gives the pages their protection back.
+    GuestWriteWatch::GuestWriteWatchUnregister_nid_postfix(addr, len);
+    if (Aps5Mac::Aps5MacUnmap(addr, len) != 0) throw std::system_error(errno, std::generic_category(), "munmap failed");
+#else
     if (munmap(addr, len) != 0) throw std::system_error(errno, std::generic_category(), "munmap failed");
+#endif
     GuestWriteWatch::GuestWriteWatchUnregister_nid_postfix(addr, len);
 #else
     if (KernelArena::Get().Contains(addr, len)) munmap(addr, len);
@@ -407,12 +432,18 @@ class LowArena {
 public:
     void* TryMap(std::size_t len, int prot, std::size_t alignment) {
         std::lock_guard lock(mutex);
+#ifdef __APPLE__
+        // Reserved before main, see Aps5Mac.hpp.
+        reserved = Aps5Mac::Aps5MacLowWindowReserved();
+        if (!reserved) return nullptr;
+#else
         if (!reserved) {
             const void* probe = mmap(reinterpret_cast<void*>(LowArenaStart), LowArenaSize, PROT_NONE,
                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
             if (probe == MAP_FAILED) return nullptr;
             reserved = true;
         }
+#endif
         const std::size_t prefix = (alignment - (cursor & (alignment - 1))) & (alignment - 1);
         if (cursor + prefix + len > LowArenaStart + LowArenaSize) return nullptr;
         const void* mapped = mmap(reinterpret_cast<void*>(cursor + prefix), len, prot,
@@ -448,12 +479,11 @@ void* MapPlaced(void* addr, size_t len, int prot, int flags, size_t alignment) {
     }
     if ((flags & GuestMapFixed) != 0) {
         ValidateRange(addr, len, alignment);
-#if defined(__linux__)
-        const int placement = (flags & GuestMapNoOverwrite) != 0 ? MAP_FIXED_NOREPLACE : MAP_FIXED;
+#if !defined(_WIN32)
+        void* result = (flags & GuestMapNoOverwrite) != 0 ? MapExclusive(addr, len, prot) : mmap(addr, len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
 #else
-        const int placement = MAP_FIXED;
+        void* result = mmap(addr, len, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
 #endif
-        void* result = mmap(addr, len, prot, MAP_PRIVATE | MAP_ANONYMOUS | placement, -1, 0);
         if (result == MAP_FAILED) {
 
             throw std::system_error(errno, std::generic_category(), "Fixed mmap failed");
@@ -461,7 +491,7 @@ void* MapPlaced(void* addr, size_t len, int prot, int flags, size_t alignment) {
         return result;
     }
     if (addr) {
-#if defined(__linux__)
+#if !defined(_WIN32)
         return MapAtOrAbove(reinterpret_cast<std::uintptr_t>(addr), len, prot, alignment);
 #else
         return mmap_aligned(len, prot, alignment, reinterpret_cast<std::uintptr_t>(addr));
@@ -559,7 +589,7 @@ void MarkReserved(const void* addr, size_t len) {
 
 void* MapAligned(void* addr, size_t len, int prot, int flags, size_t alignment) {
     void* mapped = MapPlaced(addr, len, prot, flags, alignment);
-#if defined(__linux__)
+#if !defined(_WIN32)
     GuestWriteWatch::GuestWriteWatchRegister_nid_postfix(mapped, len);
 #endif
     return mapped;
@@ -650,7 +680,11 @@ int DoMprotect(const void* addr, size_t len, int prot) {
     mutation.RegisterMainImage();
 #endif
     mutation.Protect(pointer, bytes, (prot & 3) != 0, (prot & 2) != 0, [&] {
+#ifdef __APPLE__
+        if (Aps5Mac::Aps5MacProtectRange(first, bytes, nativeProtection) != 0) throw std::system_error(errno, std::generic_category(), "mprotect failed");
+#else
         if (mprotect(const_cast<void*>(pointer), bytes, nativeProtection) != 0) throw std::system_error(errno, std::generic_category(), "mprotect failed");
+#endif
     });
     RecordProtection(pointer, bytes, prot);
     if (prot != 0) ClearReserved(pointer, bytes);
@@ -665,7 +699,7 @@ int DoMunmap(void* addr, size_t len) {
         auto* pieceAddress = const_cast<void*>(piece);
         std::lock_guard lock(g_directLock);
         EraseMappings(reinterpret_cast<std::uintptr_t>(piece), reinterpret_cast<std::uintptr_t>(piece) + pieceBytes);
-#if defined(__linux__)
+#if !defined(_WIN32)
         Unmap(pieceAddress, pieceBytes);
 #else
         if (KernelArena::Get().Contains(pieceAddress, pieceBytes)) munmap(pieceAddress, pieceBytes);

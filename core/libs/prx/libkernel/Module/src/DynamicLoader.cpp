@@ -16,6 +16,8 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+#elif defined(__APPLE__)
+#include "Aps5Mac.hpp"
 #else
 #include <dlfcn.h>
 #include <link.h>
@@ -36,6 +38,8 @@ struct Module {
         if (owned && native) {
 #ifdef _WIN32
             FreeLibrary(static_cast<HMODULE>(native));
+#elif defined(__APPLE__)
+            Aps5Mac::Aps5MacCloseGuest(native);
 #else
             ::dlclose(native);
 #endif
@@ -62,6 +66,8 @@ void Log(const char* format, ...) {
 void* Symbol(Module& module, const char* name) {
 #ifdef _WIN32
     return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(module.native), name));
+#elif defined(__APPLE__)
+    return module.native ? Aps5Mac::Aps5MacGuestSymbol(module.native, name) : Aps5Mac::Aps5MacDefaultGuestSymbol(name);
 #else
     return ::dlsym(module.native, name);
 #endif
@@ -159,9 +165,13 @@ void* APS5_VABI dlopen_nid_postfix_impl(const char* path, int flags) {
                 return text;
             };
             const auto exe = [] {
+#ifdef __APPLE__
+                return std::filesystem::path(Aps5Mac::Aps5MacGuestExecutable()).parent_path();
+#else
                 std::error_code ignored;
                 auto self = std::filesystem::read_symlink("/proc/self/exe", ignored);
                 return ignored ? std::filesystem::path{} : self.parent_path();
+#endif
             }();
             if (!exe.empty()) {
                 const auto wanted = lower(std::filesystem::path(resolved).filename().string() + ".guest.prx");
@@ -186,10 +196,19 @@ void* APS5_VABI dlopen_nid_postfix_impl(const char* path, int flags) {
                 }
             }
         }
+#ifdef __APPLE__
+        if (path) {
+            module->native = Aps5Mac::Aps5MacOpenGuest(resolved.c_str(), (flags & 0x100) != 0);
+            if (!module->native) { Error(Aps5Mac::Aps5MacGuestError()); return nullptr; }
+        } else {
+            module->owned = false;
+        }
+#else
         const int nativeFlags = ((flags & 3) == 1 ? RTLD_LAZY : RTLD_NOW) |
             ((flags & 0x100) ? RTLD_GLOBAL : RTLD_LOCAL);
         module->native = ::dlopen(path ? resolved.c_str() : nullptr, nativeFlags);
         if (!module->native) { Error(::dlerror()); return nullptr; }
+#endif
 #endif
         void* native = module->native;
         std::uintptr_t handle;
@@ -207,7 +226,9 @@ void* APS5_VABI dlopen_nid_postfix_impl(const char* path, int flags) {
 }
 // Process-wide lookup helpers for handle-0 dlsym; Linux only (the dlsym call site guards their use
 // with #ifndef _WIN32, and they depend on <link.h>/<dlfcn.h> types Windows does not have).
-#ifndef _WIN32
+#ifdef __APPLE__
+void* DefaultScopeSymbol(const char* symbolName) { return Aps5Mac::Aps5MacDefaultGuestSymbol(symbolName); }
+#elif !defined(_WIN32)
 std::uintptr_t MainProgramBase() {
     static const std::uintptr_t base = [] {
         struct Scan {

@@ -4,6 +4,7 @@
 #include "prx/libSceAgcDriver/Execution/include/Driver/Synchronization/DeferredLabels.hpp"
 #include "prx/libSceAgcDriver/Execution/include/GuestMemory.hpp"
 #include "prx/libSceAgcDriver/Execution/include/Pm4.hpp"
+#include "prx/libSceAgcDriver/Eq/include/Event.hpp"
 #include "prx/libSceAgcDriver/Graphics/include/DepthSurface.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -62,6 +63,37 @@ bool Driver::preparePacketMemory(const Submission& submission, QueueState& queue
             ++labelFallbacks[4];
         }
     }
+
+#ifdef __APPLE__
+    // The end of a frame: a label and an interrupt once the GPU is done. Waiting here for that would keep this thread from
+    // preparing the next frame meanwhile, so both follow the work they belong to.
+    static const bool interruptWaits = std::getenv("APS5_SYNC_INTERRUPT") != nullptr;
+    if (endOfPipeInterrupt && !drainAll && !interruptWaits) {
+        const bool noLabel = (packet[2] >> 29u) == 0 || (packet[3] | (static_cast<std::uint64_t>(packet[4]) << 32u)) == 0;
+        const auto label = noLabel ? std::nullopt : Pm4::DecodeLabelWrite(packet);
+        if (noLabel || label) {
+            GuestMemory::TagGpuLockSite(GuestMemory::GpuLockSite::Label);
+            std::lock_guard gpuLock(GuestMemory::GpuMutex());
+            const auto localDevice = device.Load();
+            recordDeferredLabels(localDevice.get(), submission.queue);
+            bool stored = noLabel;
+            if (label && localDevice != nullptr) {
+                const auto bytes = label->Bytes();
+                const auto stamp = ++eventSerial;
+                const auto reason = localDevice->WriteLabelOnGpu(label->address, bytes, stamp, submission.queue);
+                stored = reason == 0 || reason == 1 || reason == 5 || reason == 6;
+                if (reason == 1) GuestMemory::Write(label->address, bytes, 4);
+                if (stored) noteLabelStore(label->address, bytes, stamp);
+                Graphics::Recorder::CloseLabelGroup(GuestMemory::TrackerGeneration());
+                countLabelOutcome(reason);
+            }
+            if (stored) {
+                wroteOnGpu = true;
+                if (localDevice != nullptr && localDevice->RunAtFrameEnd([queue = submission.queue] { AgcDriverDeliverEopInterrupt(queue); })) endOfPipeInterrupt = false;
+            }
+        }
+    }
+#endif
 
     static const bool cpuStores = std::getenv("APS5_CPU_STORES") != nullptr;
     if (!drainAll && !cpuStores && (opcode == 0x40 || opcode == 0x50 || opcode == 0x83)) {

@@ -299,6 +299,9 @@ CompiledVariant compileVariant(const RecompileRequest& request, IrProgram progra
     targetOptions.supportedCapabilities = request.target.supportedCapabilities;
     targetOptions.supportedExtensions = request.target.supportedExtensions;
     targetOptions.nonConstantImageOffsets = request.target.nonConstantImageOffsets;
+    targetOptions.vertexSubgroups = request.target.vertexSubgroups;
+    targetOptions.exactFragmentMath = request.target.exactFragmentMath;
+    targetOptions.fragmentLanes = request.target.fragmentLanes;
 
     constexpr SpirvEmitter spirvEmitter;
     RecompileResult result;

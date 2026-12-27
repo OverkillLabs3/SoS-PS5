@@ -44,7 +44,12 @@ def _plan(dump: Path, out: Path, build: Path, stamp: str, state: str, defer: tup
     return steps
 
 
+MAC = sys.platform == "darwin"
+
+
 def _ensure_stubs(out: Path) -> None:
+    if MAC:  # the loader makes them
+        return
     missing = stubs.missing_symbols(out)
     if not missing:
         (out / "libs" / stubs.STUB_NAME).unlink(missing_ok=True)
@@ -89,6 +94,8 @@ def cmd_prepare(args) -> int:
         layout.link_resources(dump, out)
         settings.ensure_seed(out)
         _ensure_stubs(out)
+        if MAC:
+            layout.copy_mac_loader(build, out)
         _ensure_twinscope(out)
         print(f"prepared: already current ({stamp})")
         return 0
@@ -125,7 +132,9 @@ def cmd_prepare(args) -> int:
     (out / "app.elf").chmod(0o755)
     layout.write_stamp(prep, stamp)
     settings.ensure_seed(out)
-    missing = stubs.missing_symbols(out)
+    if MAC:
+        layout.copy_mac_loader(build, out)
+    missing = [] if MAC else stubs.missing_symbols(out)
     if missing:
         stubs.build(out, missing, prep / "stubs")
         shown = ", ".join(missing[:12]) + (" ..." if len(missing) > 12 else "")
@@ -166,6 +175,8 @@ def apply_gc_wait(extra: dict) -> dict:
 def _start(out: Path, extra: dict[str, str]) -> int:
     """Run the prepared game with its library folder and the stub library, and wait for it."""
     apply_gc_wait(extra)
+    if MAC:  # the fast path for small blocks, which macOS leaves off for programs under Rosetta
+        extra.setdefault("MallocNanoZone", "1")
     # Host libraries reach each other by name; DT_RUNPATH is not transitive, so the
     # prepared library folder goes on the search path as well.
     search = str(out / "libs")
@@ -217,8 +228,14 @@ def cmd_launch(args) -> int:
     )
     if layout.state(out, stamp) != "current":
         print("warning: prepared tree does not match the build tree - run prepare again", file=sys.stderr)
-    checks.display()
-    checks.vulkan()
+    if not MAC:
+        checks.display()
+        checks.vulkan()
+    chosen: dict[str, str] = {}
+    if args.launcher_ini is not None:
+        chosen, resolution = prefs.launcher_choices(Path(args.launcher_ini))
+        if args.resolution is None:
+            args.resolution = resolution
     if args.resolution is not None and not settings.write_int(out, "resolutionIndex", args.resolution):
         print(f"warning: resolution {args.resolution} could not be saved", file=sys.stderr)
     if not args.headless_start:
@@ -229,7 +246,7 @@ def cmd_launch(args) -> int:
             return 0
         print(f"starting ({prefs.display_mode(out)}); F11 toggles fullscreen, middle mouse toggles mouse-aim")
     borderless = prefs.display_mode(out) == "Borderless"
-    return _start(out, {"SOS_START_BORDERLESS": "1" if borderless else "0", **_env(args.env)})
+    return _start(out, {"SOS_START_BORDERLESS": "1" if borderless else "0", **chosen, **_env(args.env)})
 
 
 def cmd_backlog(args) -> int:
@@ -303,6 +320,7 @@ def parser() -> argparse.ArgumentParser:
     launch = sub.add_parser("launch", parents=[common], help="start the prepared game")
     launch.add_argument("--headless-start", action="store_true", help="skip the menu, use saved choices")
     launch.add_argument("--resolution", type=int, choices=sorted(RESOLUTION_CHOICES), help="set resolutionIndex before starting")
+    launch.add_argument("--launcher-ini", metavar="FILE", help="settings file of the graphical launcher to start with")
     launch.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="extra environment for the game")
     launch.set_defaults(func=cmd_launch)
 

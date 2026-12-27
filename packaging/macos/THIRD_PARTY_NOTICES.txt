@@ -1,0 +1,21 @@
+SonsOfSparta-PS5 is distributed under the GNU General Public License version 2, see LICENSE. The source code belongs to
+the project repository this package was built from. Parts derive from AnyPS5 and other GPL projects, whose notices are in
+the source files. The start script and the package script follow driveclub-recomp (GPL-2.0).
+
+Built into the libraries, with their licences in the folder licences:
+SDL2, FFmpeg (LGPL-2.1-or-later), LibAtrac9, FreeType, Dear ImGui, mimalloc, stb, glslang, SPIRV-Tools, SPIRV-Headers,
+Vulkan-Headers, Vulkan Memory Allocator.
+
+In the package as separate libraries. The first two are under the Apache License 2.0 (the text is licences/SPIRV-Tools.txt),
+SDL 3 is under the zlib licence (the text is licences/SDL2.txt, which is the same):
+* Khronos Vulkan Loader. https://github.com/KhronosGroup/Vulkan-Loader
+* MoltenVK 1.4.2. https://github.com/KhronosGroup/MoltenVK
+  It contains SPIRV-Cross (Apache-2.0) and cereal (BSD-3-Clause).
+* SDL 3.4.18, for the launcher. https://github.com/libsdl-org/SDL
+All are the files of driveclub-recomp for macOS, whose packaging/macos/fetch-deps.sh builds them. It changes MoltenVK with
+the patches in its folder patches/moltenvk (push descriptors are encoded directly from the caller's writes).
+
+The launcher uses the font Barlow under the SIL Open Font License, launcher/fonts/OFL.txt.
+
+No game files are included. God of War is a trademark of Sony Interactive Entertainment, which has nothing to do with this
+project.

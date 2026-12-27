@@ -3,6 +3,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <string>
+#elif defined(__APPLE__)
+#include "Aps5Mac.hpp"
 #else
 #include "prx/common/ProcessFlags.hpp"
 #endif
@@ -20,6 +22,9 @@ struct Flags {
     std::uint32_t request;
 };
 
+#ifdef __APPLE__
+inline Flags* Shared() { return static_cast<Flags*>(Aps5Mac::Aps5MacSharedBlock()); }
+#else
 inline Flags* Shared() {
 #ifdef _WIN32
     static Flags* const flags = [] {
@@ -33,6 +38,7 @@ inline Flags* Shared() {
     return flags;
 #endif
 }
+#endif
 
 inline bool Enabled() {
     const char* value = std::getenv("SOS_SKIP_DIALOGUE");

@@ -1,4 +1,5 @@
 #include "prx/libSceVideoOut/include/DisplayWindow.hpp"
+#include "prx/libSceVideoOut/include/WindowThread.hpp"
 #include "prx/libSceAgcDriver/Execution/include/AspectFit.hpp"
 #include "prx/libkernel/AppMetadata/include/AppMetadata.hpp"
 #include "prx/libkernel/HostExtension/include/HostExtension.hpp"
@@ -45,7 +46,7 @@ DisplayWindow::~DisplayWindow() {
 
 void DisplayWindow::Ensure(std::uint32_t sourceWidth, std::uint32_t sourceHeight) {
     require(sourceWidth != 0 && sourceHeight != 0, "source extent must be non-zero");
-    if (window == nullptr) create(sourceWidth, sourceHeight);
+    if (window == nullptr) OnWindowThread([&] { create(sourceWidth, sourceHeight); });
     updateAspectRatio(sourceWidth, sourceHeight);
 }
 
@@ -96,7 +97,7 @@ void DisplayWindow::updateAspectRatio(std::uint32_t sourceWidth, std::uint32_t s
 void DisplayWindow::Destroy() noexcept {
     if (window == nullptr) return;
     removeSubclass();
-    SDL_DestroyWindow(window);
+    OnWindowThread([this] { SDL_DestroyWindow(window); });
     window = nullptr;
 }
 
@@ -107,7 +108,7 @@ SDL_Window* DisplayWindow::Handle() const {
 void DisplayWindow::ToggleFullscreen() {
     require(window != nullptr, "window must exist before toggling fullscreen");
     const auto flags = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0 ? 0u : static_cast<Uint32>(SDL_WINDOW_FULLSCREEN_DESKTOP);
-    require(SDL_SetWindowFullscreen(window, flags) == 0, SDL_GetError());
+    OnWindowThread([&] { require(SDL_SetWindowFullscreen(window, flags) == 0, SDL_GetError()); });
     lastMouseMotion = SDL_GetTicks64();
 }
 
@@ -124,7 +125,7 @@ void DisplayWindow::UpdateCursor(bool keepVisible) {
     const bool hide = now - lastMouseMotion >= DisplayWindowCursorHideDelayMs;
     if (hide == cursorHidden) return;
     cursorHidden = hide;
-    SDL_ShowCursor(hide ? SDL_DISABLE : SDL_ENABLE);
+    OnWindowThread([hide] { SDL_ShowCursor(hide ? SDL_DISABLE : SDL_ENABLE); });
 }
 
 void DisplayWindow::DrawableSize(std::uint32_t& width, std::uint32_t& height) const {
@@ -158,7 +159,13 @@ void DisplayWindow::UpdateTitle() {
     HostFrameTick_nid_no_patch();
     char text[320];
     std::snprintf(text, sizeof(text), "%s | FPS: %.2f (%llu)", title.value, framesPerSecond, static_cast<unsigned long long>(frameNum));
-    SDL_SetWindowTitle(window, text);
+#ifdef __APPLE__
+    // The first thread sets the title: once per second value is enough, the picture must not wait for it.
+    static double shown = -1.0;
+    if (shown == framesPerSecond) return;
+    shown = framesPerSecond;
+#endif
+    OnWindowThread([&] { SDL_SetWindowTitle(window, text); });
 }
 
 double DisplayWindow::FramesPerSecond() const {

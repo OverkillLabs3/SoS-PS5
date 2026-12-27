@@ -287,6 +287,16 @@ void NoteDepthMetadataFill(std::uint64_t address, std::size_t bytes, std::uint32
     }
 }
 
+bool IsDepthMetadata(std::uint64_t address, std::size_t bytes) {
+    std::lock_guard lock(surfacesMutex());
+    return std::any_of(surfaces().begin(), surfaces().end(), [&](const auto& surface) {
+        if (surface->retired || surface->target.htileAddress != address) return false;
+        const auto tiles = static_cast<std::uint64_t>((surface->target.extent.width + 7u) / 8u) * ((surface->target.extent.height + 7u) / 8u);
+        // The console rounds the size up to whole metadata blocks: 192 KiB for the 127 KiB of 1920 x 1080.
+        return bytes >= tiles * 4u && bytes <= tiles * 8u;
+    });
+}
+
 bool DepthSurfaceAt(std::uint64_t address) {
     std::lock_guard lock(surfacesMutex());
     return std::any_of(surfaces().begin(), surfaces().end(), [&](const auto& surface) { return !surface->retired && (surface->target.address == address || surface->target.stencilAddress == address); });

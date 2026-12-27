@@ -19,6 +19,9 @@
 #include <csetjmp>
 #include <pthread.h>
 #endif
+#ifdef __APPLE__
+#include "Aps5Mac.hpp"
+#endif
 
 static constexpr int SCE_OK = 0;
 
@@ -191,13 +194,17 @@ static unsigned __stdcall StartNativeThread(void* opaque) {
 // collector gets a null base and walks unrelated stack words as objects. Report the top of the
 // host stack minus the size the thread was created with, exactly like the Windows path.
 static void RecordHostStack(PthreadPrivate* self) {
-    pthread_attr_t host{};
-    if (pthread_getattr_np(pthread_self(), &host) != 0) return;
     void* base = nullptr;
     std::size_t bytes = 0;
+#ifdef __APPLE__
+    if (!Aps5Mac::ThreadStack(&base, &bytes)) return;
+#else
+    pthread_attr_t host{};
+    if (pthread_getattr_np(pthread_self(), &host) != 0) return;
     const int queried = pthread_attr_getstack(&host, &base, &bytes);
     pthread_attr_destroy(&host);
     if (queried != 0 || base == nullptr || bytes == 0) return;
+#endif
     const auto top = reinterpret_cast<std::uintptr_t>(base) + bytes;
     const auto want = self->stackSize != 0 ? self->stackSize : bytes;
     self->stackAddress = reinterpret_cast<void*>(top > want ? top - want : top - bytes);
@@ -250,10 +257,14 @@ int APS5_VABI scePthreadCreate(Pthread* thread, const PthreadAttr* attr, Pthread
         ReleaseThread(published);
 #else
     auto* self = p.get();
+#ifdef __APPLE__
+    // std::thread takes no stack size, and the default of macOS is 512 KiB.
+    Aps5Mac::Aps5MacSetNextStackSize(std::max<std::size_t>(p->stackSize + (1u << 20), 8u << 20));
+#endif
     p->_thr = std::thread([self, args = std::move(args), ready = start.get_future()]() mutable {
         if (!ready.get()) return;
         self->threadId = std::this_thread::get_id();
-        self->hostThread = reinterpret_cast<void*>(static_cast<std::uintptr_t>(pthread_self()));
+        self->hostThread = (void*)pthread_self();
         RecordHostStack(self);
         AllowGuestExceptionSignal();
         struct ThreadGuard {
@@ -271,6 +282,9 @@ int APS5_VABI scePthreadCreate(Pthread* thread, const PthreadAttr* attr, Pthread
         }
         threadExitJump = nullptr;
     });
+#ifdef __APPLE__
+    Aps5Mac::Aps5MacSetNextStackSize(0);
+#endif
     try {
         if (detached) p->_thr.detach();
     } catch (...) {
@@ -359,7 +373,7 @@ Pthread APS5_VABI scePthreadSelf() {
         adoptedThread->_detached = true;
         adoptedThread->_adopted = true;
         adoptedThread->threadId = std::this_thread::get_id();
-        adoptedThread->hostThread = reinterpret_cast<void*>(static_cast<std::uintptr_t>(pthread_self()));
+        adoptedThread->hostThread = (void*)pthread_self();
         RecordHostStack(adoptedThread.get());
         AllowGuestExceptionSignal();
         currentThread = adoptedThread.get();

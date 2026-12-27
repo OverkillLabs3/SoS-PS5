@@ -6,7 +6,11 @@
 #include <map>
 #include <mutex>
 #ifndef _WIN32
+#ifdef __APPLE__
+#include <sys/ucontext.h>
+#else
 #include <ucontext.h>
+#endif
 #endif
 #include <cstring>
 #include <atomic>
@@ -133,12 +137,21 @@ static_assert(offsetof(GuestSignalMcontext, mc_rip) == 0xa0);
 static_assert(offsetof(GuestSignalMcontext, mc_rsp) == 0xf8);
 
 void FillFromHost(GuestSignalMcontext& out, const ucontext_t& host) {
+#ifdef __APPLE__
+    const auto& s = host.uc_mcontext->__ss;
+    out.mc_rdi = s.__rdi; out.mc_rsi = s.__rsi; out.mc_rdx = s.__rdx; out.mc_rcx = s.__rcx;
+    out.mc_r8 = s.__r8; out.mc_r9 = s.__r9; out.mc_r10 = s.__r10; out.mc_r11 = s.__r11;
+    out.mc_r12 = s.__r12; out.mc_r13 = s.__r13; out.mc_r14 = s.__r14; out.mc_r15 = s.__r15;
+    out.mc_rax = s.__rax; out.mc_rbx = s.__rbx; out.mc_rbp = s.__rbp;
+    out.mc_rip = s.__rip; out.mc_rsp = s.__rsp; out.mc_rflags = s.__rflags;
+#else
     const auto* g = host.uc_mcontext.gregs;
     out.mc_rdi = g[REG_RDI]; out.mc_rsi = g[REG_RSI]; out.mc_rdx = g[REG_RDX]; out.mc_rcx = g[REG_RCX];
     out.mc_r8 = g[REG_R8]; out.mc_r9 = g[REG_R9]; out.mc_r10 = g[REG_R10]; out.mc_r11 = g[REG_R11];
     out.mc_r12 = g[REG_R12]; out.mc_r13 = g[REG_R13]; out.mc_r14 = g[REG_R14]; out.mc_r15 = g[REG_R15];
     out.mc_rax = g[REG_RAX]; out.mc_rbx = g[REG_RBX]; out.mc_rbp = g[REG_RBP];
     out.mc_rip = g[REG_RIP]; out.mc_rsp = g[REG_RSP]; out.mc_rflags = g[REG_EFL];
+#endif
     out.mc_len = sizeof(out);
 }
 
@@ -216,7 +229,7 @@ void MarkServed(std::uintptr_t host) {
 }
 
 void GuestSignalHandler(int, siginfo_t*, void* hostContext) {
-    const auto host = static_cast<std::uintptr_t>(pthread_self());
+    const auto host = (std::uintptr_t)pthread_self();
     // The title's suspend handler parks until the collector resumes the world, so the raiser
     // only waits for arrival; marking after the handler made every raise hit APS5_GC_WAIT_MS.
     MarkServed(host);
@@ -365,15 +378,15 @@ int APS5_VABI sceKernelRaiseException(Pthread thread, int signum) {
     // A title's thread handle and AnyPS5's own record for the same host thread can be different
     // objects, so identity has to be the host id: otherwise a "raise against yourself" is queued on
     // a record nobody ever services, and the collector continues believing the thread stopped.
-    const auto here = static_cast<pthread_t>(pthread_self());
+    const auto here = pthread_self();
     if (thread == scePthreadSelf() ||
         (thread->hostThread != nullptr &&
-         static_cast<pthread_t>(reinterpret_cast<std::uintptr_t>(thread->hostThread)) == here)) {
+         (pthread_t)thread->hostThread == here)) {
         RunExceptionHandlerInline(signum, nullptr);
         return 0;
     }
     if (useSignal && thread->hostThread != nullptr && !thread->_finished.load(std::memory_order_acquire)) {
-        const auto id = static_cast<pthread_t>(reinterpret_cast<std::uintptr_t>(thread->hostThread));
+        const auto id = (pthread_t)thread->hostThread;
         // Baseline before the kill: the handler can mark arrival before pthread_kill even returns.
         const auto hostKey = reinterpret_cast<std::uintptr_t>(thread->hostThread);
         const unsigned before = servedBefore + ServedOn(hostKey);

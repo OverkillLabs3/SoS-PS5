@@ -11,6 +11,9 @@
 #include <psapi.h>
 #else
 #include <fstream>
+#ifdef __APPLE__
+#include "Aps5Mac.hpp"
+#endif
 #endif
 
 #include "SceTypes.hpp"
@@ -56,7 +59,11 @@ bool fillModuleInfoForUnwind(std::uint64_t addr, ModuleInfoForUnwind* info) {
             if (addr >= cached.start && addr < cached.end) { *info = cached.info; return true; }
         }
     }
+#ifdef __APPLE__
+    auto maps = Aps5Mac::ProcessMaps();
+#else
     std::ifstream maps("/proc/self/maps");
+#endif
     if (!maps) {
         throw std::runtime_error("sceSysmoduleGetModuleInfoForUnwind: failed to open /proc/self/maps");
     }

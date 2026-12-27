@@ -1,5 +1,49 @@
 #include <exception>
 
+#if defined(__APPLE__)
+// The guest's exception_ptr is the one of libstdc++, a pointer to the exception. The host's is the one of libc++ and
+// belongs to the host's own runtime, so nothing is defined in std here. As a class with a destructor it is passed and
+// returned through a pointer.
+extern "C" {
+
+void APS5_VABI _ZNSt15__exception_ptr13exception_ptr9_M_addrefEv_nid_postfix(void** self) noexcept {
+    __cxa_increment_exception_refcount_nid_postfix(*self);
+}
+
+void APS5_VABI _ZNSt15__exception_ptr13exception_ptr10_M_releaseEv_nid_postfix(void** self) noexcept {
+    __cxa_decrement_exception_refcount_nid_postfix(*self);
+    *self = nullptr;
+}
+
+void* APS5_VABI _ZNKSt15__exception_ptr13exception_ptr6_M_getEv_nid_postfix(void* const* self) noexcept {
+    return *self;
+}
+
+void APS5_VABI _ZNSt15__exception_ptr13exception_ptrC1EPv_nid_postfix(void** self, void* exception) noexcept {
+    *self = exception;
+    __cxa_increment_exception_refcount_nid_postfix(exception);
+}
+
+void APS5_VABI _ZNSt15__exception_ptr13exception_ptrC2EPv_nid_postfix(void** self, void* exception) noexcept {
+    _ZNSt15__exception_ptr13exception_ptrC1EPv_nid_postfix(self, exception);
+}
+
+const std::type_info* APS5_VABI _ZNKSt15__exception_ptr13exception_ptr20__cxa_exception_typeEv_nid_postfix(void* const* self) noexcept {
+    return LibcException::FromObject(*self)->type;
+}
+
+void** APS5_VABI _ZSt17current_exceptionv_nid_postfix(void** result) noexcept {
+    *result = __cxa_current_primary_exception_nid_postfix();
+    return result;
+}
+
+[[noreturn]] void APS5_VABI _ZSt17rethrow_exceptionNSt15__exception_ptr13exception_ptrE_nid_postfix(void** exception) {
+    __cxa_rethrow_primary_exception_nid_postfix(*exception);
+    LibcException::Terminate();
+}
+}
+#else
+
 extern "C" {
 void ExceptionPointerAddref(std::exception_ptr* self) noexcept asm("_ZNSt15__exception_ptr13exception_ptr9_M_addrefEv");
 void ExceptionPointerRelease(std::exception_ptr* self) noexcept asm("_ZNSt15__exception_ptr13exception_ptr10_M_releaseEv");
@@ -79,3 +123,4 @@ const type_info* exception_ptr::__cxa_exception_type() const noexcept {
 }
 
 }
+#endif

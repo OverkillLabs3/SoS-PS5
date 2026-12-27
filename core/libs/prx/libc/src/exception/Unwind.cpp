@@ -6,6 +6,11 @@
 #include "prx/libc/include/specifics/linux/ElfTypes.hpp"
 #include "prx/libc/src/specifics/x86_64/RegisterContext.cpp"
 
+#ifdef __APPLE__
+#include "Aps5Mac.hpp"
+#include <libunwind.h>
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #include <algorithm>
@@ -16,7 +21,7 @@
 #include <vector>
 #endif
 
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 
 #if defined(_WIN32) || defined(__linux__)
 extern "C" _Unwind_Reason_Code __gxx_personality_v0(int, _Unwind_Action, std::uint64_t, _Unwind_Exception*, _Unwind_Context*);
@@ -40,7 +45,7 @@ bool OwnPersonality(Word personality) {
 }
 struct Lookup { Word pc; const Byte* fde {}; Word text {}; Word data {}; };
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 int FindFrame(dl_phdr_info* info, std::size_t, void* argument) {
     auto& query = *static_cast<Lookup*>(argument);
     const Byte* header = nullptr;
@@ -181,7 +186,7 @@ const FrameIndex& IndexFrames(const Byte* begin, const Byte* end) {
 
 bool DecodeFrame(_Unwind_Context& context, Frame& frame) {
     Lookup query {context.registers[16] - !context.signalFrame};
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     dl_iterate_phdr(FindFrame, &query);
     return DecodeCandidate(context, frame, query);
 #else
@@ -349,7 +354,44 @@ bool Expression(const Byte* p, const _Unwind_Context& context, Word cfa, Word& r
     result = stack[0]; return true;
 }
 
+#ifdef __APPLE__
+// The frames of the libraries around the guest are Mach-O and mostly have no DWARF tables, so libunwind of the system
+// takes them, one step at a time. Their cleanup belongs to the runtime of the system and does not run for an exception of
+// the guest.
+bool HostFrame(const _Unwind_Context& context) {
+    return Aps5Mac::Aps5MacGuestImagePath(context.registers[16] - !context.signalFrame) == nullptr;
+}
+
+bool StepHost(_Unwind_Context& context) {
+    // The order of the registers in libunwind's context, as the numbers DWARF and _Unwind_Context have for them.
+    static constexpr unsigned order[17] = {0, 3, 2, 1, 5, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    unw_context_t state{};
+    for (unsigned i = 0; i < 17; ++i) state.data[i] = context.registers[order[i]];
+    // A call that does not return can be the last instruction of its function.
+    state.data[16] -= !context.signalFrame;
+    unw_cursor_t cursor;
+    if (unw_init_local(&cursor, &state) != UNW_ESUCCESS) return false;
+    // The end of the stack is what libunwind calls a caller it does not know, such as the guest.
+    if (unw_step(&cursor) < 0) return false;
+    _Unwind_Context next = context;
+    static constexpr unw_regnum_t names[17] = {UNW_X86_64_RAX, UNW_X86_64_RDX, UNW_X86_64_RCX, UNW_X86_64_RBX, UNW_X86_64_RSI, UNW_X86_64_RDI, UNW_X86_64_RBP, UNW_X86_64_RSP, UNW_X86_64_R8, UNW_X86_64_R9, UNW_X86_64_R10, UNW_X86_64_R11, UNW_X86_64_R12, UNW_X86_64_R13, UNW_X86_64_R14, UNW_X86_64_R15, UNW_REG_IP};
+    for (unsigned i = 0; i < 17; ++i) {
+        unw_word_t value;
+        if (unw_get_reg(&cursor, names[i], &value) != UNW_ESUCCESS) return false;
+        next.registers[i] = value;
+    }
+    next.cfa = next.registers[7];
+    next.signalFrame = false;
+    if (next.registers[16] == 0 || next.registers[7] <= context.registers[7]) return false;
+    context = next;
+    return true;
+}
+#endif
+
 bool GetRules(_Unwind_Context& context, Frame& frame, Rules& rules) {
+#ifdef __APPLE__
+    if (HostFrame(context)) return true;
+#endif
     if (!DecodeFrame(context, frame)) return false;
     Rules initial;
     if (!Instructions(frame.cieBegin, frame.cieEnd, frame, ~Word(0), initial, {})) return false;
@@ -369,6 +411,9 @@ bool GetRules(_Unwind_Context& context, Frame& frame, Rules& rules) {
 }
 
 bool Step(_Unwind_Context& context) {
+#ifdef __APPLE__
+    if (HostFrame(context)) return StepHost(context);
+#endif
     Frame frame; Rules rules;
     if (!GetRules(context, frame, rules)) return false;
     _Unwind_Context next = context;

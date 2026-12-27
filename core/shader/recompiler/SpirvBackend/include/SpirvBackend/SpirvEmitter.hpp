@@ -19,6 +19,9 @@ struct SpirvTargetOptions {
     std::span<const std::uint32_t> supportedCapabilities;
     std::span<const std::string_view> supportedExtensions;
     bool nonConstantImageOffsets = false;
+    bool vertexSubgroups = true;
+    bool exactFragmentMath = true;
+    bool fragmentLanes = true;
 };
 
 class SpirvEmitter {

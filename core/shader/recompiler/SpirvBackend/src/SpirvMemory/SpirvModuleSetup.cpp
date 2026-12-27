@@ -145,11 +145,14 @@ void DefineModule(SpirvEmitterState& state) {
     if (state.requirements.imageGatherExtended) {
         state.module.EmitCapability(spv::CapabilityImageGatherExtended);
     }
-    if (state.laneCount == 2 || state.requirements.subgroupBallot || state.requirements.subgroupShuffle || state.requirements.subgroupLocalInvocationId) {
+    if (state.laneCount == 2 || state.requirements.subgroupBallot || state.requirements.subgroupShuffle || state.requirements.subgroupLocalInvocationId || state.requirements.subgroupVote) {
         state.module.EmitCapability(spv::CapabilityGroupNonUniform);
     }
     if (state.laneCount == 2 || state.requirements.subgroupBallot) {
         state.module.EmitCapability(spv::CapabilityGroupNonUniformBallot);
+    }
+    if (state.requirements.subgroupVote) {
+        state.module.EmitCapability(spv::CapabilityGroupNonUniformVote);
     }
     if (state.requirements.subgroupShuffle) {
         state.module.EmitCapability(spv::CapabilityGroupNonUniformShuffle);

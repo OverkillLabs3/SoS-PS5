@@ -11,6 +11,9 @@ namespace ShaderRecompiler {
 
 struct SpirvRequirements {
     bool subgroupBallot = false;
+    bool subgroupVote = false;
+    // An operation moves data between lanes or counts them. Testing the own lane in a mask is none.
+    bool crossesLanes = false;
     bool subgroupShuffle = false;
     bool subgroupLocalInvocationId = false;
     bool computeDerivatives = false;

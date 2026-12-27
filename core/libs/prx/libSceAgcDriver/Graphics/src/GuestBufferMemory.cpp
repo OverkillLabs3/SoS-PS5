@@ -140,6 +140,10 @@ void retireImport(const Context& context, HostImports& state, std::map<std::uint
 const char* createImport(const Context& context, HostImport& entry, VkResult& failure) {
     const auto bytes = entry.bytes;
     void* const host = entry.alias != nullptr ? entry.alias : reinterpret_cast<void*>(entry.base);
+#ifdef __APPLE__
+    // Metal takes the pages as they are, and the write watch may have them read-only.
+    const GuestArena::HostWrite writable(host, bytes);
+#endif
     const auto failed = [&](const char* step, VkResult result) -> const char* {
         if (entry.buffer) context.Function<PFN_vkDestroyBuffer>("vkDestroyBuffer")(context.device, entry.buffer, nullptr);
         if (entry.memory) context.Function<PFN_vkFreeMemory>("vkFreeMemory")(context.device, entry.memory, nullptr);

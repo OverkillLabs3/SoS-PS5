@@ -190,6 +190,15 @@ struct SpirvTarget {
     std::optional<MeshTargetLimits> mesh;
     std::optional<TessellationTargetLimits> tessellation;
     bool nonConstantImageOffsets = false;
+    // Whether the stages before the fragment shader have subgroup operations. Metal has none there.
+    bool vertexSubgroups = true;
+    // Whether float operations in fragment and compute shaders carry NoContraction. MoltenVK turns each of them into a
+    // call of a function Metal may not optimize.
+    bool exactFragmentMath = true;
+    // Whether fragment shaders emulate the lanes of the console's wave. Without it a fragment only knows itself and whether
+    // any other in its subgroup is active, and Metal's compiler can drop the test for the own lane at every operation.
+    // Shaders that move data between lanes keep the emulation.
+    bool fragmentLanes = true;
 };
 
 struct BindingLayout {

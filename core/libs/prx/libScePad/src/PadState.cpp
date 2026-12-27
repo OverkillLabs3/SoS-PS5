@@ -11,7 +11,7 @@
 #include "prx/libScePad/include/PadControllerChannel.hpp"
 #endif
 #include "prx/common/BlowInput.hpp"
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
 void SkipDialogueCrossPressed();  // SkipDialogueInput.cpp
 #endif
 
@@ -300,7 +300,7 @@ extern "C" void PadPublishInput_nid_postfix(const PadInputState& input) {
         state.touchLeft == input.touchLeft && state.touchRight == input.touchRight &&
         state.hasMotion == input.hasMotion && state.accel == input.accel && state.gyro == input.gyro &&
         state.touch == input.touch && state.deviceKind == input.deviceKind) return;
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
     constexpr std::uint32_t cross = 0x4000;  // Pad::PadButton::Cross
     if ((~state.buttons & input.buttons & cross) != 0) SkipDialogueCrossPressed();
 #endif

@@ -19,6 +19,10 @@
 
 #include "prx/libc/include/General.hpp"
 
+#ifdef __APPLE__
+extern "C" void _tlv_atexit(void (*destructor)(void*), void* object);
+#endif
+
 extern "C" {
 
 void* APS5_VABI __cxa_demangle_nid_postfix(const char* mangled, char* buf, std::size_t* len, int* status) {
@@ -26,7 +30,13 @@ void* APS5_VABI __cxa_demangle_nid_postfix(const char* mangled, char* buf, std::
 }
 
 int APS5_VABI __cxa_thread_atexit_impl_nid_postfix(void (*func)(void*), void* arg, void* dso) {
+#ifdef __APPLE__
+    (void)dso;
+    _tlv_atexit(func, arg);
+    return 0;
+#else
     return __cxxabiv1::__cxa_thread_atexit(func, arg, dso);
+#endif
 }
 
 int APS5_VABI LibcInternalExtCxaThreadAtexit_nid_postfix(void (*destructor)(void*), void* object, void* module_id) {

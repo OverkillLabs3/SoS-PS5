@@ -27,6 +27,19 @@ class LayoutTest(unittest.TestCase):
         import os
         self.stamp_mtime = os.stat(layout.relinker_binary(self.build)).st_mtime
 
+    def test_mac_loader_brings_vulkan_along(self):
+        loader = layout.mac_loader(self.build)
+        loader.parent.mkdir(parents=True)
+        loader.write_bytes(b"loader")
+        self.prepared.mkdir()
+        layout.copy_mac_loader(self.build, self.prepared)
+        self.assertEqual((self.prepared / layout.MAC_LOADER).read_bytes(), b"loader")
+        self.assertFalse((self.prepared / "vulkan").exists())
+        (loader.parent / "vulkan").mkdir()
+        (loader.parent / "vulkan" / "MoltenVK_icd.json").write_text("{}")
+        layout.copy_mac_loader(self.build, self.prepared)
+        self.assertEqual((self.prepared / "vulkan" / "MoltenVK_icd.json").read_text(), "{}")
+
     def test_stamp_identity(self):
         stamp_mtime = self.stamp_mtime
         stamp = layout.stamp_value(self.eboot, layout.relinker_binary(self.build), layout.libs_source(self.build))

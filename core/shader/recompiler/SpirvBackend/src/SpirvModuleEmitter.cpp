@@ -684,6 +684,17 @@ std::uint32_t EmitSubConstantMinusU32(SpirvEmitterState& state, std::uint32_t co
 }
 
 std::uint32_t EmitF32ToF16RtzBits(SpirvEmitterState& state, std::uint32_t f32) {
+    if (!state.exactMath) {
+        // The GPU's own conversion rounds to nearest instead of toward zero. Kept finite, because that is what rounding
+        // toward zero does with large values.
+        const auto limited = state.module.AllocateId();
+        const auto pair = state.module.AllocateId();
+        const auto packed = state.module.AllocateId();
+        state.module.AddFunction(spv::OpExtInst, TypeF32(state), limited, GlslStd450(state), GLSLstd450NClamp, f32, ConstantF32(state, 0xc77fe000u), ConstantF32(state, 0x477fe000u));
+        state.module.AddFunction(spv::OpCompositeConstruct, TypeF32Vector(state, 2), pair, limited, ConstantF32(state, 0u));
+        state.module.AddFunction(spv::OpExtInst, TypeU32(state), packed, GlslStd450(state), GLSLstd450PackHalf2x16, pair);
+        return packed;
+    }
     const auto bits = state.module.AllocateId();
     state.module.AddFunction(spv::OpBitcast, TypeU32(state), bits, f32);
 

@@ -7,6 +7,9 @@
 #include <sched.h>
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include "Aps5Mac.hpp"
+#endif
 
 #include "SceTypes.hpp"
 #include "prx/libc/include/General.hpp"
@@ -51,6 +54,11 @@ public:
         if (size >= path.size())
             throw std::runtime_error("Executable path exceeds the guest argument buffer");
         arguments.emplace_back(path.data(), size);
+#elif defined(__APPLE__)
+        int count = 0;
+        char** values = nullptr;
+        Aps5Mac::Aps5MacGuestArguments(&count, &values);
+        arguments.assign(values, values + count);
 #else
         std::ifstream stream("/proc/self/cmdline", std::ios::binary);
         if (!stream)
@@ -190,6 +198,11 @@ int APS5_VABI sceKernelGetCurrentCpu(void) {
         index += count;
     }
     return static_cast<int>(index);
+#elif defined(__APPLE__)
+    std::size_t cpu = 0;
+    if (const int error = ::pthread_cpu_number_np(&cpu); error != 0)
+        throw std::system_error(error, std::generic_category(), "Reading current processor");
+    return static_cast<int>(cpu);
 #else
     const int cpu = ::sched_getcpu();
     if (cpu < 0)

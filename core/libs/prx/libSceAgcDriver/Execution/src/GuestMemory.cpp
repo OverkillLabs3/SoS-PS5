@@ -3,8 +3,10 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
+#ifdef __linux__
 #include <linux/fs.h>
-#ifndef PROCMAP_QUERY
+#endif
+#if defined(__linux__) && !defined(PROCMAP_QUERY)
 // Kernel 6.11 uapi, for build hosts with older headers.
 enum procmap_query_flags {
     PROCMAP_QUERY_VMA_READABLE = 0x01,
@@ -52,6 +54,10 @@ static_assert(sizeof(procmap_query) == 104);
 #include <windows.h>
 #else
 #include <fstream>
+#ifdef __APPLE__
+#include <sys/mman.h>
+#include "Aps5Mac.hpp"
+#endif
 #include <pthread.h>
 #include <sstream>
 #endif
@@ -363,7 +369,7 @@ struct PageSpan {
     }
 
     std::uint8_t load(std::uintptr_t address) const {
-        return std::atomic_ref<const std::uint8_t>(pages[(address - base) / PageBytes]).load(std::memory_order_relaxed);
+        return std::atomic_ref<std::uint8_t>(pages[(address - base) / PageBytes]).load(std::memory_order_relaxed);
     }
 
     void store(std::uintptr_t address, std::uint8_t value) {
@@ -375,11 +381,11 @@ struct PageSpan {
         const auto stop = std::min<std::uintptr_t>((std::min(limit, base + size) - base + PageBytes - 1) / PageBytes, size / PageBytes);
         const std::uint64_t wide = 0x0101010101010101ull * value;
         while (index < stop) {
-            if (index % 8 == 0 && index + 8 <= stop && std::atomic_ref<const std::uint64_t>(*reinterpret_cast<const std::uint64_t*>(pages + index)).load(std::memory_order_relaxed) == wide) {
+            if (index % 8 == 0 && index + 8 <= stop && std::atomic_ref<std::uint64_t>(*reinterpret_cast<std::uint64_t*>(pages + index)).load(std::memory_order_relaxed) == wide) {
                 index += 8;
                 continue;
             }
-            if (std::atomic_ref<const std::uint8_t>(pages[index]).load(std::memory_order_relaxed) != value) break;
+            if (std::atomic_ref<std::uint8_t>(pages[index]).load(std::memory_order_relaxed) != value) break;
             ++index;
         }
         return std::min(limit, base + index * PageBytes);
@@ -502,7 +508,21 @@ struct ProcHit {
 // text scan of /proc/self/maps. Returns false when the ioctl is unavailable, so the caller falls
 // back to parsing. Returns true for a covering mapping, for the next mapping after a hole, and
 // for the case where no mapping follows the address.
-bool QueryProcMap(std::uintptr_t cursor, ProcHit& out) {
+bool QueryProcMap(std::uintptr_t cursor, [[maybe_unused]] std::uintptr_t limit, ProcHit& out) {
+#ifdef __APPLE__
+    Aps5Mac::Region region;
+    if (!Aps5Mac::Aps5MacWatchedRun(cursor, limit, &region) && !Aps5Mac::Aps5MacQueryRegion(cursor, &region)) return true;
+    out.covering = region.start <= cursor;
+    if (out.covering) {
+        out.readable = (region.protection & PROT_READ) != 0;
+        out.writable = (region.protection & PROT_WRITE) != 0;
+        out.end = region.end;
+    } else {
+        out.hasNext = true;
+        out.nextStart = region.start;
+    }
+    return true;
+#else
     static const bool supported = [] {
         const int probe = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
         if (probe < 0) return false;
@@ -545,6 +565,7 @@ bool QueryProcMap(std::uintptr_t cursor, ProcHit& out) {
         out.nextStart = static_cast<std::uintptr_t>(request.vma_start);
     }
     return true;
+#endif
 }
 #endif
 
@@ -602,7 +623,7 @@ bool describePages(std::uintptr_t address, std::size_t bytes, Emit&& emit) {
         cursor = next;
 #else
         ProcHit hit;
-        if (QueryProcMap(cursor, hit)) {
+        if (QueryProcMap(cursor, end, hit)) {
             if (hit.covering) {
                 if (hit.readable) {
                     const auto generation = GuestAllocations::GuestAllocationsGeneration_nid_postfix();
@@ -630,8 +651,12 @@ bool describePages(std::uintptr_t address, std::size_t bytes, Emit&& emit) {
             static_cast<void>(emit(PageRun{cursor, end, false, false}));
             return true;
         }
+#ifdef __APPLE__
+        auto maps = Aps5Mac::ProcessMaps();
+#else
         std::ifstream maps("/proc/self/maps");
-        if (!maps.is_open()) return false;
+#endif
+        if (!maps) return false;
         std::string line;
         bool found = false;
         while (std::getline(maps, line)) {
@@ -683,6 +708,13 @@ bool onOwnLiveStack(std::uintptr_t address, std::size_t bytes) {
             low = static_cast<std::uintptr_t>(lowLimit);
             high = static_cast<std::uintptr_t>(highLimit);
 #else
+#ifdef __APPLE__
+            void* base = nullptr;
+            std::size_t size = 0;
+            if (!Aps5Mac::ThreadStack(&base, &size)) return;
+            low = reinterpret_cast<std::uintptr_t>(base);
+            high = low + size;
+#else
             pthread_attr_t attributes;
             if (pthread_getattr_np(pthread_self(), &attributes) != 0) return;
             void* base = nullptr;
@@ -692,6 +724,7 @@ bool onOwnLiveStack(std::uintptr_t address, std::size_t bytes) {
                 high = low + size;
             }
             pthread_attr_destroy(&attributes);
+#endif
 #endif
         }
     };

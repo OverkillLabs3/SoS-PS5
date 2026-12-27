@@ -9,6 +9,7 @@ from pathlib import Path
 RESOURCE_LINKS = ("Media", "sce_sys")
 STAMP_FORMAT = "1"
 UNPATCHED_DIR = "unpatched"
+MAC_LOADER = "sos-mac"
 
 
 def _same(a: Path, b: Path) -> bool:
@@ -22,6 +23,23 @@ def libs_source(build_dir: Path) -> Path:
 
 def relinker_binary(build_dir: Path) -> Path:
     return build_dir / "core" / "relinker" / "relinker"
+
+
+def mac_loader(build_dir: Path) -> Path:
+    return build_dir / "core" / "macos" / MAC_LOADER
+
+
+def copy_mac_loader(build_dir: Path, prepared: Path) -> None:
+    """macOS starts the game through a loader, which finds its libraries in libs/ next to it."""
+    source, target = mac_loader(build_dir), prepared / MAC_LOADER
+    # A new file rather than new content: macOS remembers the signature of a file it has run.
+    target.unlink(missing_ok=True)
+    shutil.copy2(source, target)
+    # A package brings the Vulkan loader and MoltenVK along; a build tree does not.
+    vulkan = source.parent / "vulkan"
+    if vulkan.is_dir():
+        shutil.rmtree(prepared / "vulkan", ignore_errors=True)
+        shutil.copytree(vulkan, prepared / "vulkan")
 
 
 def libraries_out_of_date(source_dir: Path) -> list[str]:

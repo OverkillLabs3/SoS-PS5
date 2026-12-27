@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 LOCK_NAME = "app.lock"
@@ -49,7 +50,8 @@ def launch(prepared: Path, env: dict[str, str] | None = None, wait: bool = True)
     out = (logs / "game.log").open("wb")
     err = (logs / "game.err").open("wb")
     try:
-        process = subprocess.Popen([str(app)], cwd=prepared, stdout=out, stderr=err, env=environment(env))
+        command = [str(prepared / "sos-mac"), str(app)] if sys.platform == "darwin" else [str(app)]
+        process = subprocess.Popen(command, cwd=prepared, stdout=out, stderr=err, env=environment(env))
         code = process.wait() if wait else 0
     finally:
         out.close()

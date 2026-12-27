@@ -1,0 +1,3 @@
+#!/bin/bash
+# What the launcher starts when Play is pressed.
+exec "$(dirname -- "$0")/AppRun" --play

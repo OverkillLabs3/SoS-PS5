@@ -20,6 +20,8 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include "Aps5Mac.hpp"
 #endif
 
 namespace GuestWriteWatch {
@@ -250,6 +252,66 @@ private:
 };
 
 const bool g_opened = (Watch::Get(), true);
+#elif defined(__APPLE__)
+// The pages themselves are looked after in core/macos; this keeps which ranges are complete.
+class Ranges {
+public:
+    static Ranges& Get() {
+        static Ranges ranges;
+        return ranges;
+    }
+
+    void Register(std::uintptr_t begin, std::uintptr_t end) {
+        std::unique_lock lock(_lock);
+        remove(begin, end);
+        Aps5Mac::Aps5MacWatchRange(begin, end - begin);
+        auto next = _ranges.upper_bound(begin);
+        if (next != _ranges.begin() && std::prev(next)->second == begin) {
+            begin = std::prev(next)->first;
+            _ranges.erase(std::prev(next));
+        }
+        if (next != _ranges.end() && next->first == end) {
+            end = next->second;
+            _ranges.erase(next);
+        }
+        _ranges.emplace(begin, end);
+    }
+
+    bool Unregister(std::uintptr_t begin, std::uintptr_t end) {
+        std::unique_lock lock(_lock);
+        const bool watched = remove(begin, end);
+        if (watched) Aps5Mac::Aps5MacUnwatchRange(begin, end - begin);
+        return watched;
+    }
+
+    bool Covers(std::uintptr_t begin, std::uintptr_t end) {
+        std::shared_lock lock(_lock);
+        const auto next = _ranges.upper_bound(begin);
+        return next != _ranges.begin() && std::prev(next)->second >= end;
+    }
+
+private:
+    bool remove(std::uintptr_t begin, std::uintptr_t end) {
+        bool removed = false;
+        auto it = _ranges.upper_bound(begin);
+        if (it != _ranges.begin()) --it;
+        while (it != _ranges.end() && it->first < end) {
+            const auto [first, last] = *it;
+            if (last <= begin) {
+                ++it;
+                continue;
+            }
+            removed = true;
+            it = _ranges.erase(it);
+            if (first < begin) _ranges.emplace(first, begin);
+            if (last > end) _ranges.emplace(end, last);
+        }
+        return removed;
+    }
+
+    std::shared_mutex _lock;
+    std::map<std::uintptr_t, std::uintptr_t> _ranges;
+};
 #endif
 
 }
@@ -257,6 +319,8 @@ const bool g_opened = (Watch::Get(), true);
 bool GuestWriteWatchAvailable_nid_postfix() {
 #if defined(__linux__) && defined(PAGEMAP_SCAN) && defined(UFFD_FEATURE_WP_ASYNC)
     return Watch::Get().Available();
+#elif defined(__APPLE__)
+    return Aps5Mac::Aps5MacWatchAvailable();
 #else
     return false;
 #endif
@@ -266,6 +330,9 @@ void GuestWriteWatchRegister_nid_postfix(const void* pointer, std::size_t bytes)
 #if defined(__linux__) && defined(PAGEMAP_SCAN) && defined(UFFD_FEATURE_WP_ASYNC)
     const auto begin = reinterpret_cast<std::uintptr_t>(pointer);
     Watch::Get().Register(begin, begin + bytes);
+#elif defined(__APPLE__)
+    const auto begin = reinterpret_cast<std::uintptr_t>(pointer);
+    if (bytes != 0 && Aps5Mac::Aps5MacWatchAvailable()) Ranges::Get().Register(begin, begin + bytes);
 #else
     static_cast<void>(pointer);
     static_cast<void>(bytes);
@@ -276,6 +343,9 @@ bool GuestWriteWatchUnregister_nid_postfix(const void* pointer, std::size_t byte
 #if defined(__linux__) && defined(PAGEMAP_SCAN) && defined(UFFD_FEATURE_WP_ASYNC)
     const auto begin = reinterpret_cast<std::uintptr_t>(pointer);
     return Watch::Get().Unregister(begin, begin + bytes);
+#elif defined(__APPLE__)
+    const auto begin = reinterpret_cast<std::uintptr_t>(pointer);
+    return bytes != 0 && Ranges::Get().Unregister(begin, begin + bytes);
 #else
     static_cast<void>(pointer);
     static_cast<void>(bytes);
@@ -286,6 +356,8 @@ bool GuestWriteWatchUnregister_nid_postfix(const void* pointer, std::size_t byte
 bool GuestWriteWatchCovers_nid_postfix(std::uintptr_t address, std::size_t bytes) {
 #if defined(__linux__) && defined(PAGEMAP_SCAN) && defined(UFFD_FEATURE_WP_ASYNC)
     return bytes != 0 && address + bytes > address && Watch::Get().Covers(address, address + bytes);
+#elif defined(__APPLE__)
+    return bytes != 0 && address + bytes > address && Ranges::Get().Covers(address, address + bytes);
 #else
     static_cast<void>(address);
     static_cast<void>(bytes);
@@ -297,6 +369,9 @@ bool GuestWriteWatchCollect_nid_postfix(std::uintptr_t address, std::size_t byte
 #if defined(__linux__) && defined(PAGEMAP_SCAN) && defined(UFFD_FEATURE_WP_ASYNC)
     if (bytes == 0 || address + bytes < address) return false;
     return Watch::Get().Collect(address, address + bytes, written, context);
+#elif defined(__APPLE__)
+    if (bytes == 0 || address + bytes < address || !Ranges::Get().Covers(address, address + bytes)) return false;
+    return Aps5Mac::Aps5MacCollectWrites(address, address + bytes, written, context);
 #else
     static_cast<void>(address);
     static_cast<void>(bytes);

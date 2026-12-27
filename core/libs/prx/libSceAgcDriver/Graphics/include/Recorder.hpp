@@ -64,7 +64,7 @@ public:
     static constexpr std::size_t DrawInputEntries = 16384;
     std::shared_ptr<Buffer> ReusableDrawSnapshot(std::uint64_t address, std::size_t bytes, SnapshotUse use = SnapshotUse::Storage, std::uint32_t* derived = nullptr, std::uint64_t generation = 0);
     void KeepDrawSnapshot(std::uint64_t address, std::size_t bytes, std::uint64_t generation, std::uint64_t registryGeneration, std::shared_ptr<Buffer> buffer, SnapshotUse use = SnapshotUse::Storage, std::uint32_t derived = 0);
-    void OnComplete(std::function<void()> action);
+    void OnComplete(std::function<void()> action, bool writesGuest = true);
     void NotePendingWrite(std::uint64_t address, std::size_t bytes);
 
     void NotePendingWrites(std::span<const std::pair<std::uint64_t, std::uint64_t>> ranges);
@@ -186,6 +186,16 @@ public:
 
     void AfterCompletions(std::uint64_t address, std::span<const std::byte> bytes, std::uint64_t stamp, std::uint32_t queue, bool storedOnGpu);
 
+    // Runs the action once the GPU has finished everything recorded so far, after the labels queued before it.
+    void RunAfterCompletions(std::function<void()> action);
+
+    // For the end of a frame, after its submit: stores the labels of all batches up to the newest one and runs the action
+    // as soon as the batch with the given serial is done, which is the end of the frame before, and with it the last batch
+    // that writes results back to guest memory. The guest may then reuse the frame's memory while the GPU still works on
+    // it: everything the GPU reads was copied when it was recorded. False, and nothing happens, without such a batch.
+    bool RunLabelsAfter(std::uint64_t serial, std::function<void()> action);
+    std::uint64_t LastSubmitted() const { return submissions; }
+
     static void NoteWrittenBack(std::uint64_t address, std::size_t bytes);
 
     static std::optional<std::chrono::steady_clock::time_point> PendingLabelSince();
@@ -281,6 +291,7 @@ private:
         VkFence fence = VK_NULL_HANDLE;
         std::vector<std::shared_ptr<void>> kept;
         std::vector<std::function<void()>> completions;
+        std::vector<std::size_t> labelCompletions;  // which of them only store a label
         std::vector<std::pair<std::uint64_t, std::uint64_t>> writes;
         std::vector<std::uint64_t> writeNotes;
         std::vector<char> writeIsLabel;
@@ -313,6 +324,7 @@ private:
         std::uint32_t completionLabelCount = 0;
 
         std::uint32_t writeBackCompletionCount = 0;
+        bool writesGuest = false;  // one of them changes guest memory
 
         struct CompletionLabel {
             std::uint64_t begin;

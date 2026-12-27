@@ -1,3 +1,6 @@
+#ifdef __APPLE__
+#include "Aps5Mac.hpp"
+#endif
 #include <cstdint>
 #include <cstddef>
 #include "SceTypes.hpp"
@@ -31,6 +34,8 @@ std::filesystem::path EntitlementsPath() {
     const auto length = GetModuleFileNameW(nullptr, module, MAX_PATH);
     if (length == 0 || length == MAX_PATH) throw std::runtime_error("NpEntitlementAccess: cannot locate the executable");
     return std::filesystem::path(module).parent_path() / "anyps5-entitlements.ini";
+#elif defined(__APPLE__)
+    return std::filesystem::path(Aps5Mac::Aps5MacGuestExecutable()).parent_path() / "anyps5-entitlements.ini";
 #else
     return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "anyps5-entitlements.ini";
 #endif

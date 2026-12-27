@@ -14,7 +14,7 @@ struct Pair {
 };
 
 std::uint32_t Exact(SpirvEmitterState& state, std::uint32_t result) {
-    state.module.AddAnnotation(spv::OpDecorate, result, spv::DecorationNoContraction);
+    if (state.exactMath) state.module.AddAnnotation(spv::OpDecorate, result, spv::DecorationNoContraction);
     return result;
 }
 
@@ -201,10 +201,8 @@ std::uint32_t EmitDsMaskedLaneRead(SpirvEmitterState& state, std::uint32_t sourc
     if (state.laneCount == 2) {
         lane = Binary(state, spv::OpBitwiseAnd, TypeU32(state), lane, ConstantU32(state, 31u));
     }
-    const auto shuffled = state.module.AllocateId();
-    state.module.AddFunction(spv::OpGroupNonUniformShuffle, TypeU32(state), shuffled, ConstantU32(state, spv::ScopeSubgroup), source, lane);
-    const auto sourceExec = state.module.AllocateId();
-    state.module.AddFunction(spv::OpGroupNonUniformShuffle, TypeBool(state), sourceExec, ConstantU32(state, spv::ScopeSubgroup), exec, lane);
+    const auto shuffled = EmitSubgroupShuffle(state, TypeU32(state), source, lane);
+    const auto sourceExec = EmitSubgroupShuffle(state, TypeBool(state), exec, lane);
     const auto sourceActive = Binary(state, spv::OpLogicalAnd, TypeBool(state), sourceExec, EmitSubgroupLaneActiveBool(state, lane));
     return Select(state, TypeU32(state), sourceActive, shuffled, ConstantU32(state, 0u));
 }

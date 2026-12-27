@@ -84,6 +84,13 @@ struct SpirvEmitterState {
     std::uint32_t laneCount = 1;
     std::unordered_set<const IrValue*> sharedLaneValues;
     std::uint32_t laneHalf = 0;
+    // The stage has no subgroup operations: every invocation is a wave of its own and has lane 0.
+    bool singleLane = false;
+    // With singleLane, for fragments: bit 0 of a mask is the own lane, bit 1 whether any lane of the subgroup is set. The
+    // shader leaves early only when all are done, and WQM keeps a killed pixel running for its neighbours' derivatives.
+    bool votes = false;
+    // Float operations carry NoContraction.
+    bool exactMath = true;
 
     std::uint32_t spirvVersion = 0x00010300u;
     std::span<const std::uint32_t> supportedCapabilities;

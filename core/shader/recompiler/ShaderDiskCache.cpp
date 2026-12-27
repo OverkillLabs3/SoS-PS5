@@ -779,7 +779,7 @@ void BuildKey(const RecompileRequest& request, std::uint32_t hostSubgroupSize, c
     RecompileCacheKey::Build(request, memoryKey);
     writer.Values(std::span<const std::uint64_t>(memoryKey));
     writer.Values(request.shader.code);
-    writer.Value(hostSubgroupSize);
+    writer.Value(hostSubgroupSize | (request.target.vertexSubgroups ? 0u : 0x80000000u) | (request.target.exactFragmentMath ? 0u : 0x40000000u) | (request.target.fragmentLanes ? 0u : 0x20000000u));
     writer.Value(request.layout.descriptorSet);
     writer.Value(request.layout.firstBinding);
     writer.Value(request.layout.pushConstantOffsetBytes);
