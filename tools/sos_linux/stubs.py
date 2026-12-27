@@ -13,32 +13,15 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import elffile
+
 STUB_NAME = "sos-stubs.prx"
 NID_SHAPE = re.compile(r"^[A-Za-z0-9+/._-]{11}$")
 ALPHABET = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-")
 
 
-def _symbols(nm_args: list[str]) -> set[str]:
-    result = subprocess.run(["nm", "-D", *nm_args], capture_output=True, text=True)
-    names = set()
-    for line in result.stdout.splitlines():
-        parts = line.split()
-        if parts:
-            names.add(parts[-1])
-    return names
-
-
 def _is_nid_like(name: str) -> bool:
     return bool(NID_SHAPE.fullmatch(name)) and all(char in ALPHABET for char in name)
-
-
-def _dynamic_field(path: Path, tag: str) -> list[str]:
-    result = subprocess.run(["readelf", "--wide", "-d", str(path)], capture_output=True, text=True)
-    found = []
-    for line in result.stdout.splitlines():
-        if f"({tag})" in line:
-            found.append(line.split("[", 1)[1].rstrip("]") if "[" in line else line.split()[-1])
-    return found
 
 
 def loaded_set(prepared: Path) -> tuple[list[Path], list[str]]:
@@ -56,7 +39,7 @@ def loaded_set(prepared: Path) -> tuple[list[Path], list[str]]:
             continue
         seen.add(resolved)
         loaded.append(current)
-        for needed in _dynamic_field(current, "NEEDED"):
+        for needed in elffile.needed(current):
             if needed.startswith("$ORIGIN/"):
                 candidate = (current.parent / needed[len("$ORIGIN/"):]).resolve()
             elif "/" in needed:
@@ -83,14 +66,14 @@ def missing_symbols(prepared: Path) -> list[str]:
     provided: set[str] = set()
     for library in (prepared / "libs").glob("*.prx"):
         if library.name != STUB_NAME:
-            provided |= _symbols(["--defined-only", str(library)])
+            provided |= elffile.symbols(library, True)
     for target in targets:
-        provided |= _symbols(["--defined-only", str(target)])
+        provided |= elffile.symbols(target, True)
     for name in _libc_symbols():
         provided.add(name)
     wanted: set[str] = set()
     for target in targets:
-        wanted |= {name for name in _symbols(["--undefined-only", str(target)]) if _is_nid_like(name)}
+        wanted |= {name for name in elffile.symbols(target, False) if _is_nid_like(name)}
     return sorted(wanted - provided)
 
 
@@ -106,7 +89,7 @@ def _libc_symbols() -> set[str]:
                 break
         else:
             return set()
-    return _symbols(["--defined-only", str(candidate)])
+    return elffile.symbols(candidate, True)
 
 
 def twin_table(prepared: Path) -> str:
@@ -123,10 +106,10 @@ def twin_table(prepared: Path) -> str:
     for target in objects:
         if not target.exists():
             continue
-        undefined = {n for n in _symbols(["--undefined-only", str(target)]) if _is_nid_like(n)}
+        undefined = {n for n in elffile.symbols(target, False) if _is_nid_like(n)}
         if not undefined:
             continue
-        for needed in _dynamic_field(target, "NEEDED"):
+        for needed in elffile.needed(target):
             name = Path(needed).name
             if not name.endswith(".native.prx"):
                 continue
@@ -134,12 +117,21 @@ def twin_table(prepared: Path) -> str:
             twin_path = libs / twin
             if not twin_path.exists() or twin in wanted:
                 continue
-            if undefined & _symbols(["--defined-only", str(twin_path)]) - _symbols(["--defined-only", str(libs / name)]):
+            if undefined & elffile.symbols(twin_path, True) - elffile.symbols(libs / name, True):
                 wanted.add(twin)
     return "".join(f'        "{name}",\n' for name in sorted(wanted))
 
 
 def build(prepared: Path, names: list[str], work: Path) -> Path:
+    """Write the stub library. Only the diagnostic mode, which also loads the plain twins, needs a compiler."""
+    output = prepared / "libs" / STUB_NAME
+    if (prepared / "psn-probe").exists():
+        return _build_probe(prepared, names, work)
+    elffile.write_stub_library(output, STUB_NAME, names)
+    return output
+
+
+def _build_probe(prepared: Path, names: list[str], work: Path) -> Path:
     work.mkdir(parents=True, exist_ok=True)
     (work / "stub.c").write_text(
         "#define _GNU_SOURCE 1\n"

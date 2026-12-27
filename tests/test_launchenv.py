@@ -28,6 +28,31 @@ class GcWaitTest(unittest.TestCase):
         self.assertEqual(cli.apply_gc_wait({}), {})
 
 
+class LibraryPathTest(unittest.TestCase):
+    """The loader splits LD_PRELOAD at spaces and LD_LIBRARY_PATH at ':' and ';'."""
+
+    def start(self, name):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root) / name
+            (out / "libs").mkdir(parents=True)
+            (out / "libs" / cli.stubs.STUB_NAME).touch()
+            with mock.patch.object(cli.gamelog, "launch") as launch:
+                launch.return_value.returncode = 0
+                self.assertEqual(cli._start(out, {}), 0)
+            return out, launch.call_args.args[1]
+
+    def test_folder_with_spaces(self):
+        out, env = self.start("my games")
+        self.assertEqual(env["LD_PRELOAD"], cli.stubs.STUB_NAME)
+        self.assertEqual(env["LD_LIBRARY_PATH"].split(":")[0], str(out / "libs"))
+
+    def test_folder_the_loader_cannot_search(self):
+        with self.assertRaises(cli.PrepError):
+            self.start("a:b")
+
+
 class ReseedTest(unittest.TestCase):
     def setUp(self):
         import tempfile

@@ -1,4 +1,4 @@
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -12,8 +12,12 @@
 #include <iterator>
 #include <limits>
 #include <mutex>
+#ifdef _WIN32
 #include <windows.h>
 #include <tlhelp32.h>
+#else
+#include "prx/common/LinuxGameCode.hpp"
+#endif
 #include "prx/libc/include/general/VabiMacros.hpp"
 #include "prx/libkernel/HostExtension/include/HostExtension.hpp"
 #include "prx/libSceAvPlayer/include/SafeTransition.hpp"
@@ -798,7 +802,11 @@ bool playerLookupRecognised = false;
 enum class Presence { Absent, Present, Unknown };
 
 bool ReadPointer(std::uintptr_t address, std::uintptr_t& value) {
+#ifdef _WIN32
     return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), &value, sizeof(value), nullptr) != FALSE;
+#else
+    return LinuxGameCode::ReadMemory(reinterpret_cast<const void*>(address), &value, sizeof(value));
+#endif
 }
 
 // CoreGameEventsSubsystem.Instance.player1InstanceCached.pawn, as the game's menus find it. The window thread may race the game releasing
@@ -996,6 +1004,7 @@ constexpr std::size_t kMaxStackScan = 1 << 20;  // a backstop; the scan normally
 constexpr int kTransitionTries = 20;
 constexpr DWORD kTransitionWaitMs = 2;
 
+#ifdef _WIN32
 struct Stopped {
     HANDLE threads[kMaxStopped];
     std::size_t count = 0;
@@ -1042,6 +1051,90 @@ bool Stop(Stopped& stopped) {
     }
     return true;
 }
+#else
+constexpr std::uint64_t kStopWaitMs = 100;
+
+struct Stopped {
+    std::size_t count = 0;
+};
+
+void Resume(Stopped& stopped) {
+    using namespace LinuxGameCode;
+    while (stopped.count > 0) {
+        auto& state = parking.threads[--stopped.count].state;
+        state.store((state.load() & ~std::uint32_t{3}) + kResumed);
+        Futex(state, FUTEX_WAKE, 1);
+    }
+}
+
+// As on Windows, nothing that takes a user-mode lock may run between the first signal and Resume: the threads are listed first, without
+// the heap, and only system calls follow. A thread that blocks this signal and the game's exception signal is one of the driver's or the
+// sound server's own, which never runs game code, so it keeps running.
+bool Stop(Stopped& stopped) {
+    using namespace LinuxGameCode;
+    static_assert(kMaxStopped <= kMaxThreads);
+    static const bool installed = [] {
+        struct sigaction action{};
+        action.sa_sigaction = &OnStopSignal;
+        action.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigemptyset(&action.sa_mask);
+        return sigaction(StopSignal(), &action, nullptr) == 0;
+    }();
+    if (!installed) return false;
+    const pid_t process = ::getpid(), self = static_cast<pid_t>(::syscall(SYS_gettid));
+    const std::uint64_t stopBit = std::uint64_t{1} << (StopSignal() - 1), exceptionBit = std::uint64_t{1} << SIGRTMIN;  // SIGRTMIN + 1
+    pid_t ids[kMaxStopped];
+    std::size_t count = 0;
+    const int folder = ::open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (folder < 0) return false;
+    bool usable = true;
+    alignas(dirent64) char entries[8192];
+    for (long length; usable && (length = ::syscall(SYS_getdents64, folder, entries, sizeof(entries))) > 0;) {
+        for (long at = 0; usable && at < length;) {
+            const auto* const entry = reinterpret_cast<const dirent64*>(entries + at);
+            at += entry->d_reclen;
+            const auto thread = static_cast<pid_t>(std::atoi(entry->d_name));
+            std::uint64_t blocked = 0;
+            if (thread <= 0 || thread == self || !BlockedSignals(thread, blocked)) continue;
+            if ((blocked & stopBit) != 0) {
+                usable = (blocked & exceptionBit) != 0;  // otherwise a game thread that cannot be stopped
+                continue;
+            }
+            usable = count < kMaxStopped;
+            if (usable) ids[count++] = thread;
+        }
+    }
+    ::close(folder);
+    if (!usable) return false;
+
+    static std::uint32_t lastRound = 0;  // only used under transitions
+    const std::uint32_t round = lastRound = (lastRound + 1) & 0x3fffff;
+    parking.arrived.store(0);
+    std::uint32_t called = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        parking.threads[stopped.count].state.store(round * 4 + kCalled);
+        siginfo_t info{};
+        info.si_signo = StopSignal();
+        info.si_code = SI_QUEUE;
+        info.si_pid = process;
+        info.si_uid = ::getuid();
+        info.si_value.sival_int = static_cast<int>(round << 8 | static_cast<std::uint32_t>(stopped.count));
+        if (::syscall(SYS_rt_tgsigqueueinfo, process, ids[i], StopSignal(), &info) != 0) {
+            if (errno == ESRCH) continue;  // the thread ended since the list was made
+            return false;                  // a live thread that cannot be stopped
+        }
+        ++stopped.count;
+        ++called;
+    }
+    const std::uint64_t giveUpAt = GetTickCount64() + kStopWaitMs;
+    for (std::uint32_t arrived; (arrived = parking.arrived.load()) < called;) {
+        if (GetTickCount64() >= giveUpAt) return false;  // Resume also turns away a thread that has yet to arrive
+        const timespec timeout{0, 5000000};
+        Futex(parking.arrived, FUTEX_WAIT, arrived, &timeout);
+    }
+    return true;
+}
+#endif
 
 bool Inside(std::uintptr_t address, Site* const sites[], std::size_t count) {
     for (std::size_t i = 0; i < count; ++i) {
@@ -1061,6 +1154,7 @@ bool Returns(std::uintptr_t address, Site* const sites[], std::size_t count) {
 // A thread stopped inside the replaced bytes would resume mid-instruction, and so would one inside a replacement called from a rewritten
 // site, whose call returns into the site off the original instruction boundaries. Such a thread holds that one return address in its live
 // stack; an entry hook returns through its trampoline instead, so there is nothing to look for.
+#ifdef _WIN32
 bool Outside(const Stopped& stopped, Site* const sites[], std::size_t count) {
     bool returned = false;
     for (std::size_t s = 0; s < count; ++s) returned = returned || sites[s]->returnTo != 0;
@@ -1084,6 +1178,27 @@ bool Outside(const Stopped& stopped, Site* const sites[], std::size_t count) {
     }
     return true;
 }
+#else
+bool Outside(const Stopped& stopped, Site* const sites[], std::size_t count) {
+    for (std::size_t i = 0; i < stopped.count; ++i) {
+        const LinuxGameCode::Parked& thread = LinuxGameCode::parking.threads[i];
+        if (Inside(thread.rip, sites, count)) return false;
+        // The copy ends where the stack does. A thread the game's collector has stopped is in that handler, and where it was is then on its
+        // stack, so an address inside a site counts there too.
+        const std::uintptr_t stack = thread.rsp & ~std::uintptr_t{sizeof(void*) - 1};
+        static std::uintptr_t slots[512];  // only used under transitions
+        for (std::uintptr_t at = stack, end = stack + kMaxStackScan; at < end;) {
+            const std::size_t size = sizeof(slots) - (at & (sizeof(slots) - 1));
+            if (!LinuxGameCode::ReadMemory(reinterpret_cast<const void*>(at), slots, size)) break;
+            for (std::size_t slot = 0; slot < size / sizeof(void*); ++slot) {
+                if (Inside(slots[slot], sites, count) || Returns(slots[slot], sites, count)) return false;
+            }
+            at += size;
+        }
+    }
+    return true;
+}
+#endif
 
 // Writes to is refused unless the site still holds from: bytes that are neither the game's nor ours must not be overwritten.
 bool Write(Site& site, const std::uint8_t* from, const std::uint8_t* to) {
@@ -1459,10 +1574,17 @@ bool ArmTrampolines() {
 }
 
 bool StartCheats() {
+#ifdef _WIN32
     game = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(L"Il2cppUserAssemblies.prx.guest.prx"));
     if (game == nullptr) return false;
     const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(game + reinterpret_cast<const IMAGE_DOS_HEADER*>(game)->e_lfanew);
-    const bool fits = headers->OptionalHeader.SizeOfImage >= kGetGameObject + sizeof(void*);
+    const std::uint32_t imageSize = headers->OptionalHeader.SizeOfImage;
+#else
+    std::uint32_t imageSize = 0;
+    game = LinuxGameCode::Find(imageSize);
+    if (game == nullptr) return false;
+#endif
+    const bool fits = imageSize >= kGetGameObject + sizeof(void*);
     trampolines = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, kTrampolineSlot * kHooks, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
 
     // Every fingerprint is taken here, once, before the callbacks that can install a patch are registered: some ranges cover another

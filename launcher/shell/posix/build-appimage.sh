@@ -43,8 +43,14 @@ done | awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' | sort -u | while read -r n
     case $path in "$app"/*) continue ;; esac
     [[ $name =~ $keep ]] || cp -nL "$path" "$app/usr/lib/$name"
 done
+# The C++ libraries of the host may be newer, and its graphics driver then needs those: AppRun picks one.
+for name in libstdc++.so.6 libgcc_s.so.1; do
+    [ -f "$app/usr/lib/$name" ] || continue
+    mkdir -p "$app/usr/lib/cxx"
+    mv "$app/usr/lib/$name" "$app/usr/lib/cxx/"
+done
 for file in "$app"/usr/lib/*.so*; do [ -f "$file" ] && patchelf --set-rpath '$ORIGIN' "$file" 2>/dev/null || true; done
-if LD_LIBRARY_PATH="$app/usr/lib" ldd "$app"/usr/bin/* 2>/dev/null | grep 'not found'; then echo 'Libraries are missing.' >&2; exit 1; fi
+if LD_LIBRARY_PATH="$app/usr/lib:$app/usr/lib/cxx" ldd "$app"/usr/bin/* 2>/dev/null | grep 'not found'; then echo 'Libraries are missing.' >&2; exit 1; fi
 
 runtime=${APPIMAGE_RUNTIME:-$out/runtime-$arch}
 [ -f "$runtime" ] || curl -sSfL -o "$runtime" "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$arch"

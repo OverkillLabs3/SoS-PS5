@@ -1,11 +1,15 @@
 #pragma once
 
+#ifdef _WIN32
 #include <windows.h>
+#include <string>
+#else
+#include "prx/common/ProcessFlags.hpp"
+#endif
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 
 // Skip dialogue state shared by libScePad (Cross presses, input thread) and libSceSystemService (dialogue hooks, game thread) through
 // process-local shared memory, so neither library links to the other.
@@ -17,12 +21,17 @@ struct Flags {
 };
 
 inline Flags* Shared() {
+#ifdef _WIN32
     static Flags* const flags = [] {
         const std::wstring name = L"Local\\SoS-SkipDialogue-" + std::to_wstring(GetCurrentProcessId());
         const HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Flags), name.c_str());
         return mapping != nullptr ? static_cast<Flags*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Flags))) : nullptr;
     }();
     return flags;
+#else
+    static Flags* const flags = reinterpret_cast<Flags*>(&ProcessFlagWord(ProcessFlag::DialogueLineActive));  // and DialogueRequest
+    return flags;
+#endif
 }
 
 inline bool Enabled() {

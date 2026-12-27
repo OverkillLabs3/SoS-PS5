@@ -9,7 +9,9 @@
 
 #ifdef _WIN32
 #include "prx/libScePad/include/PadControllerChannel.hpp"
+#endif
 #include "prx/common/BlowInput.hpp"
+#if defined(_WIN32) || defined(__linux__)
 void SkipDialogueCrossPressed();  // SkipDialogueInput.cpp
 #endif
 
@@ -298,12 +300,12 @@ extern "C" void PadPublishInput_nid_postfix(const PadInputState& input) {
         state.touchLeft == input.touchLeft && state.touchRight == input.touchRight &&
         state.hasMotion == input.hasMotion && state.accel == input.accel && state.gyro == input.gyro &&
         state.touch == input.touch && state.deviceKind == input.deviceKind) return;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     constexpr std::uint32_t cross = 0x4000;  // Pad::PadButton::Cross
     if ((~state.buttons & input.buttons & cross) != 0) SkipDialogueCrossPressed();
+#endif
     constexpr std::uint32_t triangle = 0x1000;  // Pad::PadButton::Triangle
     BlowInput::SetActive((input.buttons & triangle) != 0);
-#endif
     state = input;
     timestamp = sceKernelGetProcessTime();
 #ifdef _WIN32
@@ -314,9 +316,7 @@ extern "C" void PadPublishInput_nid_postfix(const PadInputState& input) {
 extern "C" void PadReportInputFailure_nid_postfix(std::exception_ptr error) {
     if (!error) throw std::invalid_argument("Pad: missing input failure");
     std::lock_guard lock(stateMutex);
-#ifdef _WIN32
     BlowInput::SetActive(false);
-#endif
     if (!failure) failure = error;
 }
 

@@ -103,7 +103,7 @@ def copy_libs(build_dir: Path, prepared: Path) -> int:
         destination = target / source.name
         if destination.exists() and _same(destination, source):
             continue
-        shutil.copyfile(source, destination)
+        shutil.copy2(source, destination)  # with its time, by which _same knows it again
         copied += 1
     return len(list(target.glob("*.prx")))
 

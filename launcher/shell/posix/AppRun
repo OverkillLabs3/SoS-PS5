@@ -18,6 +18,17 @@ if [ -z "${LAUNCHER_ROOT:-}" ]; then
 fi
 mkdir -p "$LAUNCHER_ROOT"
 export LAUNCHER_ROOT LAUNCHER_DATA="$appdir/usr/share/launcher" LAUNCHER_START="$appdir/usr/bin/start-game"
-export LD_LIBRARY_PATH="$appdir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+libraries=$appdir/usr/lib
+# The bundled C++ library, unless the host has the same or a newer one: its graphics driver may need that.
+newest() { grep -aoE 'GLIBCXX_3\.4\.[0-9]+' "$1" 2>/dev/null | sort -Vu | tail -n 1; }
+if [ -f "$libraries/cxx/libstdc++.so.6" ]; then
+    host=
+    for folder in /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib /lib64; do
+        if [ -f "$folder/libstdc++.so.6" ]; then host=$(newest "$folder/libstdc++.so.6"); break; fi
+    done
+    ours=$(newest "$libraries/cxx/libstdc++.so.6")
+    if [ -z "$host" ] || [ "$(printf '%s\n' "$host" "$ours" | sort -V | tail -n 1)" != "$host" ]; then libraries=$libraries:$libraries/cxx; fi
+fi
+export LD_LIBRARY_PATH="$libraries${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 [ -z "${APP_HOME_VARIABLE:-}" ] || export "$APP_HOME_VARIABLE=$LAUNCHER_ROOT"
 exec "$appdir/usr/bin/launcher" "$@"

@@ -55,7 +55,25 @@ extern "C" void LibcRequestShutdown_nid_postfix() {
 extern "C" void LibcRequestExit_nid_postfix(int code) {
     if (exitRequested.exchange(true)) return;
     LibcRequestShutdown_nid_postfix();
+#ifdef _WIN32
     std::thread([code] { LibcExit_nid_no_patch(code); }).detach();
+#else
+    // The window was closed: the game's own threads still run, so its destructors and exit handlers must not. They would free what those
+    // threads use, and the game's allocator aborts the process for it.
+    std::thread([code] {
+        if (exitStarted.exchange(true)) return;
+        try {
+            LibcRunShutdown_nid_postfix();
+        } catch (const std::exception& error) {
+            aps5::LogErr("[libc] shutdown failed: %s\n", error.what());
+        } catch (...) {
+            aps5::LogErr("[libc] shutdown failed\n");
+        }
+        aps5::LogFlush(aps5::LogStdErr);
+        std::fflush(nullptr);
+        std::_Exit(code);
+    }).detach();
+#endif
 }
 
 extern "C" [[noreturn]] void LibcAwaitExit_nid_postfix() {

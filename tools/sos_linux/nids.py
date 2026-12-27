@@ -11,6 +11,8 @@ import re
 import urllib.request
 from pathlib import Path
 
+from . import elffile
+
 API = "https://api.github.com/repos/claimore22/ps5rs/contents/data/stubs/by_library?ref={ref}"
 RAW = "https://raw.githubusercontent.com/claimore22/ps5rs/{ref}/data/stubs/by_library/{name}"
 REF = "2304be5131221bae0dac24b9767cabffda33f747"
@@ -51,14 +53,9 @@ def load(directory: Path) -> dict[str, tuple[str, str]]:
 
 def report(prepared: Path, root: Path) -> list[tuple[str, str, str]]:
     """(symbol, library, nid) for every stub the prepared tree exports, named where possible."""
-    import subprocess
-
     table = load(cache_dir(root)) if cache_dir(root).exists() else {}
-    defined = subprocess.run(["nm", "-D", "--defined-only", str(prepared / "libs" / "sos-stubs.prx")],
-                             capture_output=True, text=True).stdout.splitlines()
     rows = []
-    for line in defined:
-        nid = line.split()[-1]
+    for nid in elffile.symbols(prepared / "libs" / "sos-stubs.prx", True):
         if nid in ("sos_stub_report",) or not re.fullmatch(r"[A-Za-z0-9+/._-]{11}", nid):
             continue
         name, library = table.get(nid, ("?", "?"))

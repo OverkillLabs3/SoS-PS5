@@ -36,7 +36,7 @@ def dump_complete(dump: Path) -> None:
 
 def build_tree(build_dir: Path) -> None:
     if not layout.libs_source(build_dir).is_dir() or not layout.relinker_binary(build_dir).exists():
-        raise PrepError("E_BUILD_MISSING", f"{build_dir} has no libraries or relinker - run scripts/build.sh first")
+        raise PrepError("E_BUILD_MISSING", f"{build_dir} has no libraries or relinker - build the targets libs and relinker first")
 
 
 def libraries_fresh(build_dir: Path) -> None:
@@ -46,7 +46,7 @@ def libraries_fresh(build_dir: Path) -> None:
         raise PrepError(
             "E_LIBS_STALE",
             f"{len(stale)} libraries are older than their unpatched build ({shown})"
-            " - a single-target build leaves the patched copies behind; run scripts/build.sh",
+            " - a single-target build leaves the patched copies behind; build the target libs",
         )
 
 

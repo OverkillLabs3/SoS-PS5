@@ -20,11 +20,30 @@
 #endif
 
 #ifdef ANYPS5_PGO_GENERATE
+#include <chrono>
+#include <thread>
 extern "C" void __gcov_dump(void);
 extern "C" void __gcov_reset(void);
 #endif
 
 namespace AgcDriver {
+
+#ifdef ANYPS5_PGO_GENERATE
+namespace {
+
+// The game does not leave through exit handlers, so the profile is written while playing. The files add up.
+void WriteProfileWhilePlaying() {
+    std::thread([] {
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(20));
+            __gcov_dump();
+            __gcov_reset();
+        }
+    }).detach();
+}
+
+}
+#endif
 
 #ifdef _WIN32
 namespace {
@@ -201,14 +220,7 @@ void StartProcessSampler() {
 
 void StartWorkerSampler() {
 #ifdef ANYPS5_PGO_GENERATE
-    // The game does not leave through exit handlers, so the profile is written while playing. The files add up.
-    std::thread([] {
-        for (;;) {
-            std::this_thread::sleep_for(std::chrono::seconds(20));
-            __gcov_dump();
-            __gcov_reset();
-        }
-    }).detach();
+    WriteProfileWhilePlaying();
 #endif
     StartProcessSampler();
     if (std::getenv("APS5_SAMPLE_WORKER") != nullptr) timeBeginPeriod(1);
@@ -238,7 +250,11 @@ void StopWorkerSampler() {
     if (workerSamplerThread.joinable()) workerSamplerThread.join();
 }
 #else
-void StartWorkerSampler() {}
+void StartWorkerSampler() {
+#ifdef ANYPS5_PGO_GENERATE
+    WriteProfileWhilePlaying();
+#endif
+}
 void StopWorkerSampler() {}
 #endif
 

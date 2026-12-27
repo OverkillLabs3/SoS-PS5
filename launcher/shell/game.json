@@ -330,6 +330,7 @@
        "Details": "",
        "Kind": "choice",
        "Default": 0,
+       "WindowsOnly": true,
        "Options": [
         {
          "Text": "Automatic",
@@ -357,5 +358,16 @@
   }
  ],
  "PosixRenderer": "Vulkan 1.3 / native",
- "PosixStart": "sos_runtime"
+ "PosixStart": "start-game",
+ "PosixFiles": {
+  "Label": "Folder with your game files",
+  "Required": [
+   "eboot.bin|eboot.elf",
+   "sce_sys",
+   "sce_module",
+   "Media"
+  ],
+  "PathFile": "game-folder.txt",
+  "Help": "Choose the folder with your own decrypted game files. They are only read, never changed."
+ }
 }

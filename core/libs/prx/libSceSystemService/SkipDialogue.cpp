@@ -1,10 +1,14 @@
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "prx/common/LinuxGameCode.hpp"
+#endif
 #include "prx/libc/include/general/VabiMacros.hpp"
 #include "prx/libSceSystemService/SkipDialogue.hpp"
 
@@ -81,8 +85,13 @@ constexpr Range kContinueMixerProcessFrame{0x550dc0, 0x5514d0};
 
 // Walks the game's rbp chain from the hooked call outwards, only while it stays on this thread's stack, until visit returns true.
 template <typename Visit> bool WalkCallers(std::uint64_t ret, int depth, Visit&& visit) {
+#ifdef _WIN32
     const auto* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
     const auto low = reinterpret_cast<std::uint64_t>(tib->StackLimit), high = reinterpret_cast<std::uint64_t>(tib->StackBase);
+#else
+    std::uint64_t low = 0, high = 0;
+    LinuxGameCode::StackBounds(low, high);
+#endif
     std::uint64_t frame = hookFrame;
     for (int index = 0; index < depth; ++index) {
         if (visit(ret, frame)) return true;
@@ -602,13 +611,22 @@ void Unpatch(const Site& site, const std::uint8_t* original) {
 // fast-forward unless every method it uses is too.
 bool StartSkipDialogue() {
     if (!SkipDialogue::Enabled()) return false;
+#ifdef _WIN32
     game = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(L"Il2cppUserAssemblies.prx.guest.prx"));
+#else
+    std::uint32_t imageSize = 0;
+    game = reinterpret_cast<std::uintptr_t>(LinuxGameCode::Find(imageSize));
+#endif
     if (game == 0) {
         std::fprintf(stderr, "Skip dialogue: the dialogue code was not recognised, Cross does not skip lines\n");
         return false;
     }
+#ifdef _WIN32
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(game);
     gameSize = reinterpret_cast<const IMAGE_NT_HEADERS*>(game + static_cast<std::uintptr_t>(dos->e_lfanew))->OptionalHeader.SizeOfImage;
+#else
+    gameSize = imageSize;
+#endif
 
     constexpr std::size_t count = std::size(kSites);
     constexpr std::size_t blockSize = count * kTrampolineSlot;

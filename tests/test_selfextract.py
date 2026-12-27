@@ -26,11 +26,11 @@ PHDR_SIZE = 56
 PAYLOAD = b"guest code" * 16
 
 
-def synthetic_self(entries, phdrs, payload: bytes) -> bytes:
+def synthetic_self(entries, phdrs, payload: bytes, magic: bytes = selfextract.SELF_MAGIC) -> bytes:
     """SELF-shaped container: 0x20 header, entry table, embedded ELF, program headers, segments."""
     elf_base = 0x20 + len(entries) * ENTRY_SIZE
     phoff = 64
-    out = bytearray(selfextract.SELF_MAGIC + bytes(0x18 - 4) + struct.pack("<H", len(entries)) + bytes(2))
+    out = bytearray(magic + bytes(0x18 - 4) + struct.pack("<H", len(entries)) + bytes(2))
     out += bytes(0x20 - len(out))
     for props, offset, size in entries:
         out += struct.pack("<QQQQ", props, offset, size, size)
@@ -69,6 +69,13 @@ class SelfExtractTest(unittest.TestCase):
         target = self.directory / "one.elf"
         self.assertTrue(selfextract.extract(self.write("one.self", blob), target))
         self.assertTrue(selfextract.is_elf(target))
+        self.assertIn(PAYLOAD, target.read_bytes())
+
+    def test_converts_ps5_magic(self):
+        blob = synthetic_self([(0x800, 0x1000, len(PAYLOAD))], [(1, 5, 0x1000, len(PAYLOAD))], PAYLOAD,
+                              selfextract.SELF_MAGIC_PS5)
+        target = self.directory / "ps5.elf"
+        self.assertTrue(selfextract.extract(self.write("ps5.self", blob), target))
         self.assertIn(PAYLOAD, target.read_bytes())
 
     def test_encrypted_segment_is_refused(self):

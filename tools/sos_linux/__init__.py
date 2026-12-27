@@ -4,4 +4,4 @@ __all__ = ["checks", "layout", "modules", "neededorder", "prefs", "relink", "sel
 VERSION = "0.1.0"
 DEFAULT_DUMP = "game"
 DEFAULT_OUT = "prepared"
-DEFAULT_BUILD = "vendor/SoS-PS5/build"
+DEFAULT_BUILD = "build"

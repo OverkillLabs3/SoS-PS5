@@ -9,9 +9,11 @@
 #include "prx/libSceSystemService/SystemService.hpp"
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__linux__)
+#include "prx/common/LinuxGameCode.hpp"
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 namespace {
 
 // SOS_SKIP_INTRO=1 jumps UiScripts.SplashScreen.Start (<Start>d__20.MoveNext) from its first state to its own ending, which must first
@@ -29,12 +31,18 @@ bool SkipStartupPresentation() {
     constexpr std::uint32_t nextFrame = 0xc62b5b;   // yield null as state 4, which resumes into the ending while the video is not playing
     constexpr std::uint32_t userSkip = 0xc62479;    // the video loop's skip branch, unreachable without the video
 
+#ifdef _WIN32
     auto* game = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(L"Il2cppUserAssemblies.prx.guest.prx"));
     const auto* headers = game != nullptr ? reinterpret_cast<const IMAGE_NT_HEADERS*>(game + reinterpret_cast<const IMAGE_DOS_HEADER*>(game)->e_lfanew) : nullptr;
+    const std::uint32_t imageSize = headers != nullptr ? headers->OptionalHeader.SizeOfImage : 0;
+#else
+    std::uint32_t imageSize = 0;
+    auto* game = LinuxGameCode::Find(imageSize);
+#endif
 
     // Only the analysed game build is patched (FNV-1a of the whole coroutine, which has no relocations); anything else plays the intro.
     std::uint64_t hash = 0xcbf29ce484222325;
-    if (headers != nullptr && headers->OptionalHeader.SizeOfImage >= coroutineEnd) {
+    if (imageSize >= coroutineEnd) {
         for (std::uint32_t offset = coroutine; offset < coroutineEnd; ++offset) hash = (hash ^ game[offset]) * 0x100000001b3;
     }
     if (hash != coroutineHash) {

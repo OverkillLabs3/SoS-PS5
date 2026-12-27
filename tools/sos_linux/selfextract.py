@@ -5,7 +5,9 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
-SELF_MAGIC = b"\x4f\x15\x3d\x1d"
+SELF_MAGIC = b"\x4f\x15\x3d\x1d"  # PS4 style
+SELF_MAGIC_PS5 = b"\x54\x14\xf5\xee"  # same layout
+SELF_MAGICS = (SELF_MAGIC, SELF_MAGIC_PS5)
 ELF_MAGIC = b"\x7fELF"
 ENTRY_SIZE = 32
 PHDR64_SIZE = 56
@@ -46,7 +48,7 @@ def extract(self_path: Path, elf_path: Path) -> bool:
         if source.seek(0, 2) < 0x20:
             return False
         head = _read_at(source, 0, 0x20)
-        if head[:4] != SELF_MAGIC:
+        if head[:4] not in SELF_MAGICS:
             return False
         entry_count = _entries(head)
         entries = _read_at(source, 0x20, entry_count * ENTRY_SIZE)

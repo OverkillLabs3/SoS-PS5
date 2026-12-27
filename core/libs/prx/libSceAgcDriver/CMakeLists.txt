@@ -194,13 +194,22 @@ endif()
 # Profile-guided optimization of the graphics engine (GCC).
 #   ANYPS5_PGO=generate  instrumented: writes its profile into ANYPS5_PGO_DIR every 20 s
 #   ANYPS5_PGO=use       built with that profile; code changed since then is optimized normally
-# The profile in pgo/ was recorded on Windows; its names only fit a build there.
+# The profile in pgo/ was recorded on Windows, the one in pgo-linux/ on Linux; the names in it only fit a build there.
+# GCC reads the profiles of its own major version only.
 set(agcPgoDefault "off")
-if(MINGW AND EXISTS "${CMAKE_SOURCE_DIR}/pgo")
-    set(agcPgoDefault "use")
+set(agcPgoFolder "${CMAKE_SOURCE_DIR}/pgo")
+if(MINGW)
+    if(EXISTS "${agcPgoFolder}")
+        set(agcPgoDefault "use")
+    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(agcPgoFolder "${CMAKE_SOURCE_DIR}/pgo-linux")
+    if(EXISTS "${agcPgoFolder}" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION MATCHES "^15\\." AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+        set(agcPgoDefault "use")
+    endif()
 endif()
 set(ANYPS5_PGO "${agcPgoDefault}" CACHE STRING "Profile-guided optimization of the graphics engine: off, generate, use")
-set(ANYPS5_PGO_DIR "${CMAKE_SOURCE_DIR}/pgo" CACHE PATH "Profile folder")
+set(ANYPS5_PGO_DIR "${agcPgoFolder}" CACHE PATH "Profile folder")
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # The names of the profiles are relative to the build folder, so they fit any other one.
     file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" agcProfilePrefix)

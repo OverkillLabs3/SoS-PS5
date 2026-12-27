@@ -1,4 +1,4 @@
-"""Command line entry point: prepare | launch | status | menu."""
+"""Command line entry point: prepare | launch | play | status | backlog."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import DEFAULT_BUILD, DEFAULT_DUMP, DEFAULT_OUT, VERSION, checks, gamelog, layout, modinit, modules, neededorder, nids, prefs, relink, selfextract, settings, stubs
+from . import DEFAULT_BUILD, DEFAULT_DUMP, DEFAULT_OUT, VERSION, checks, gamelog, layout, modinit, modules, neededorder, nids, player, prefs, relink, selfextract, settings, stubs
 from .checks import PrepError
 
 RESOLUTION_CHOICES = {index: label for index, label in settings.RESOLUTIONS}
@@ -163,6 +163,50 @@ def apply_gc_wait(extra: dict) -> dict:
     return extra
 
 
+def _start(out: Path, extra: dict[str, str]) -> int:
+    """Run the prepared game with its library folder and the stub library, and wait for it."""
+    apply_gc_wait(extra)
+    # Host libraries reach each other by name; DT_RUNPATH is not transitive, so the
+    # prepared library folder goes on the search path as well.
+    search = str(out / "libs")
+    if ":" in search or ";" in search:
+        raise PrepError("E_FOLDER_NAME", f"the system cannot load libraries from a folder with ':' or ';' in its name: {out}")
+    existing_path = extra.get("LD_LIBRARY_PATH") or os.environ.get("LD_LIBRARY_PATH", "")
+    extra["LD_LIBRARY_PATH"] = f"{search}{':' + existing_path if existing_path else ''}"
+    stub_library = out / "libs" / stubs.STUB_NAME
+    if (out / "psn-probe").exists():
+        extra.setdefault("SOS_PRELOAD_PLAIN", "1")
+    if stub_library.exists():
+        existing = extra.get("LD_PRELOAD")
+        # Only the name, found through the search path: LD_PRELOAD is split at spaces, a folder may have some.
+        extra["LD_PRELOAD"] = f"{stub_library.name}{':' + existing if existing else ''}"
+    process = gamelog.launch(out, extra)
+    print(f"game exited with code {process.returncode}; logs in {out / 'logs'}")
+    return process.returncode
+
+
+def cmd_play(args) -> int:
+    """What the launcher starts: prepare when needed, then run with the settings in launcher.ini."""
+    root = Path(args.root).resolve()
+    dump = player.game_folder(root)
+    if dump is None:
+        raise PrepError("E_DUMP_MISSING", f"no game folder chosen in {root / player.FOLDER_NAME}")
+    out = root / player.PREPARED_NAME
+    checks.display()
+    checks.vulkan()
+    code = main(["prepare", "--dump", str(dump), "--out", str(out), "--build", str(args.build)])
+    if code != 0:
+        return code
+    ini = player.read_ini(root)
+    player.apply_resolution(out, ini)
+    extra = player.environment(ini)
+    if alias := player.boot_config_alias(out):
+        extra["SOS_PATH_ALIAS"] = alias
+    extra.update(_env(args.env))
+    sys.stdout.flush()
+    return _start(out, extra)
+
+
 def cmd_launch(args) -> int:
     _, out, build = _dirs(args)
     if not (out / "app.elf").exists():
@@ -184,21 +228,8 @@ def cmd_launch(args) -> int:
             print("cancelled")
             return 0
         print(f"starting ({prefs.display_mode(out)}); F11 toggles fullscreen, middle mouse toggles mouse-aim")
-    extra = apply_gc_wait(_env(args.env))
-    # Host libraries reach each other by name; DT_RUNPATH is not transitive, so the
-    # prepared library folder goes on the search path as well.
-    search = str(out / "libs")
-    existing_path = extra.get("LD_LIBRARY_PATH") or __import__("os").environ.get("LD_LIBRARY_PATH", "")
-    extra["LD_LIBRARY_PATH"] = f"{search}{':' + existing_path if existing_path else ''}"
-    stub_library = out / "libs" / stubs.STUB_NAME
-    if (out / "psn-probe").exists():
-        extra.setdefault("SOS_PRELOAD_PLAIN", "1")
-    if stub_library.exists():
-        existing = extra.get("LD_PRELOAD")
-        extra["LD_PRELOAD"] = f"{stub_library}{':' + existing if existing else ''}"
-    process = gamelog.launch(out, extra)
-    print(f"game exited with code {process.returncode}; logs in {out / 'logs'}")
-    return process.returncode
+    borderless = prefs.display_mode(out) == "Borderless"
+    return _start(out, {"SOS_START_BORDERLESS": "1" if borderless else "0", **_env(args.env)})
 
 
 def cmd_backlog(args) -> int:
@@ -229,7 +260,7 @@ def cmd_status(args) -> int:
         else "unknown"
     )
     print(f"dump     : {dump} ({len(modules.find_modules(dump))} modules)" if dump.exists() else f"dump     : {dump} MISSING")
-    print(f"build    : {'ok' if relinker.exists() else 'missing - run scripts/build.sh'}")
+    print(f"build    : {'ok' if relinker.exists() else 'missing - build the targets libs and relinker'}")
     print(f"prepared : {layout.state(out, stamp) if eboot.exists() else 'absent'} (stamp {stamp})")
     print(f"libraries: {len(list((out / 'libs').glob('*.prx')))}")
     print(f"modules  : {len(list((out / 'app0' / 'sce_module').glob('*.prx')))}")
@@ -274,6 +305,12 @@ def parser() -> argparse.ArgumentParser:
     launch.add_argument("--resolution", type=int, choices=sorted(RESOLUTION_CHOICES), help="set resolutionIndex before starting")
     launch.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="extra environment for the game")
     launch.set_defaults(func=cmd_launch)
+
+    play = sub.add_parser("play", help="what the Linux launcher runs: prepare when needed, then start with launcher.ini")
+    play.add_argument("--root", required=True, help="folder with launcher.ini and game-folder.txt; saves and logs go there")
+    play.add_argument("--build", default=DEFAULT_BUILD, help="CMake build directory of the fork")
+    play.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="extra environment for the game")
+    play.set_defaults(func=cmd_play)
 
     status = sub.add_parser("status", parents=[common], help="show what is present, missing, or stale")
     status.set_defaults(func=cmd_status)

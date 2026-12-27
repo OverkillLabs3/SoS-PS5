@@ -77,14 +77,14 @@ If you created `resolution.txt` with an earlier version, its value is preselecte
 - **First play builds shaders:** the first time you play, shaders are built while you play, so you may see visual glitches (missing or wrong-looking effects, brief stutters) until they are cached. This gets better on later runs.
 - Rare crashes or freezes can still happen, mostly during the intro or loading. Just start the game again.
 - The whole game has not been completed, so not all of it is tested. Later areas may have missing graphics, audio problems or crashes.
-- Tested on an NVIDIA graphics card only. AMD and Intel are untested.
+- On Windows, tested on an NVIDIA graphics card only; AMD and Intel are untested there. On Linux, tested on NVIDIA and on one AMD system. Intel is untested.
 
 ## Notes
 - You must supply your own, legally obtained, decrypted copy of the game. No game files are included.
 - **Tested with:** God of War: Sons of Sparta, title ID `PPSA28997`, version `01.008.001`. Other versions, regions, patches or repacked dumps have not been tested and may not work.
 - SmartScreen may warn (*More info* → *Run anyway*). Verify with the checksum.
 - Requires Windows 10/11 64-bit and a graphics card with a Vulkan 1.3 driver. About 25 GB of free space is needed for the game files you copy in.
-- The packaged download is Windows only. Linux is supported from source: the compatibility layer builds and the game runs at 60 FPS, but there is no Linux launcher yet. See [Linux](#linux).
+- The packaged download is for Windows. On Linux the game runs natively too, with the same launcher as an AppImage that `tools/package-appimage.sh` builds. See [Linux](#linux).
 
 ## Building from source
 
@@ -104,35 +104,49 @@ The result is `release\SonsOfSparta-PS5-Native-0.4.1-win64`, the same layout as 
 
 ## Linux
 
-The compatibility layer builds natively on Linux, and the game reaches its main menu and holds 60 FPS in
-gameplay. A Python tool under `tools/sos_linux` does what the Windows launcher does on first start, so
-preparation no longer has to be done by hand:
+The compatibility layer builds natively on Linux and the game holds 60 FPS in most of the gameplay we tested.
+There are two ways to start it.
 
-- converting `eboot.bin` to an ELF, and converting each bundled `sce_module` to the `.prx.guest.prx` form the
-  loader expects;
-- building a stub library for the PS5 imports the compatibility layer does not implement, so the relink can
-  resolve them;
-- seeding the settings file, then relinking with `--registry --skip-syscall-check`.
+### AppImage
 
-Put your own decrypted game files in a folder, build the section below, then:
+The AppImage holds the launcher, the compatibility layer and a small Python, so nothing has to be installed: no
+compiler, no `nm`, no `readelf`. It needs a 64-bit distribution with glibc 2.38 or newer, a Vulkan 1.3 driver and
+`fusermount` like every AppImage (package `fuse3`; without it, start it with `--appimage-extract-and-run`). So far it
+was tested on CachyOS (Arch) only.
+
+Make it executable and start it, choose the folder with your own game files in the launcher and press **Play**. The
+first start prepares the game, which takes a few seconds. Settings, saves, the shader cache and logs go in a `data`
+folder next to the AppImage, or in `~/.local/share/SonsOfSparta-PS5` when that place is read only. Your game folder is
+only read.
+
+Not available on Linux: HDR and the PlayStation or Xbox choice for the button icons. An add-on goes in `prepared/dlc`
+(with the AppImage `data/prepared/dlc`) instead of `dlc`; that has not been tried yet.
+
+### From source
+
+Build the section below, then:
 
 ```
 python3 -m tools.sos_linux prepare --dump <game-folder> --out prepared
-python3 -m tools.sos_linux launch --out prepared
+APS5_GC_WAIT_MS=5 python3 -m tools.sos_linux launch --out prepared
 ```
 
-`prepared/` (and the `shader_cache` folder inside it) is the only thing the tool writes; your dump is read
-only. `python3 -m tools.sos_linux status` prints what a run produced, and `--dry-run` lists the steps
-without touching anything. The PowerShell wrapper `tools/package.ps1` used by the Windows launcher is not
-touched.
+`prepare` converts `eboot.bin` and the bundled `sce_module` files, writes a stub library for the PS5 imports the
+compatibility layer does not implement, and relinks the game. It needs Python (tested with 3.13 and 3.14) and nothing else.
+`launch` opens a small text menu for the display mode and the resolution; `--headless-start` skips it.
 
-The build itself is supported and is what the rest of this section covers.
+`prepared/` (and the `shader_cache` folder inside it) is the only thing the tool writes. Give `--build <folder>` when
+the build is not in `build/`. `python3 -m tools.sos_linux status` prints what a run produced, and `--dry-run` lists the
+steps without touching anything. Skip intro, skip dialogue, the full map, the overlay and the cheat menu work as on
+Windows; from source they are switched on with `--env SOS_SKIP_INTRO=1`, `SOS_SKIP_DIALOGUE=1`, `SOS_REVEAL_FULL_MAP=1`
+and `SOS_SHOW_IN_GAME_FPS=1`.
 
 ### Building
 
 You need GCC with C++20, CMake 3.20 or newer, Ninja and Git. `g++`, `cmake` and `ninja` must be on your
-`PATH`. Tested on Arch Linux with GCC 15.2, an NVIDIA card on driver 615.71.09, under a Wayland compositor.
-AMD and Intel are untested. A Vulkan 1.3 driver is required, as on Windows.
+`PATH`. Tested on Arch Linux with GCC 15.2 and an NVIDIA card on driver 615.71.09, and built with GCC 15.3 on an AMD
+system (BC-250, 14 GB of memory shared with the graphics, Mesa 26.3 RADV). Intel is untested. A Vulkan 1.3
+driver is required, as on Windows.
 
 ```
 git clone --recursive https://github.com/OverkillLabs3/SoS-PS5.git
@@ -150,6 +164,19 @@ issue #476). The option defaults to off.
 This builds the host libraries into `build/core/libs/libs/` and the relinker into
 `build/core/relinker/relinker`. FFmpeg comes from the `3rdparty/ffmpeg-core` submodule, so the recursive clone
 is what fetches it.
+
+### Building the AppImage
+
+Build the launcher from `launcher/shell/posix` (it needs SDL 3 and `3rdparty/imgui`), then run this on Debian or Ubuntu
+with `patchelf`, `squashfs-tools` and `curl` installed, so that the bundled Python fits the older glibc:
+
+```
+cmake -S launcher/shell/posix -B build-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DIMGUI_DIR="$PWD/3rdparty/imgui"
+cmake --build build-launcher --target launcher
+tools/package-appimage.sh --version 0.4.3 --build build --launcher build-launcher/launcher --out release
+```
+
+The glibc of the machine that builds the libraries is the oldest one the AppImage runs on.
 
 ### Two settings worth knowing
 

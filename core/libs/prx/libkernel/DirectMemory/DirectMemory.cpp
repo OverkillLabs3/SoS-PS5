@@ -20,6 +20,7 @@
 
 #if defined(__linux__)
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <fstream>
 #include <sstream>
@@ -219,6 +220,18 @@ void Trace(const char* format, ...) {
     aps5::LogChar(aps5::LogStdErr, '\n');
     va_end(args);
 }
+
+#ifdef __linux__
+// Every block of direct memory is a file of its own, and the game holds more than 1000 of them. Desktops start programs with a limit
+// of 1024 open files, and past it the graphics driver can no longer hand over a picture (VK_ERROR_OUT_OF_DEVICE_MEMORY). The limit may be
+// raised up to the hard one without any rights.
+__attribute__((constructor)) void RaiseOpenFileLimit() {
+    rlimit limit{};
+    if (getrlimit(RLIMIT_NOFILE, &limit) != 0 || limit.rlim_cur == limit.rlim_max) return;
+    limit.rlim_cur = limit.rlim_max;
+    if (setrlimit(RLIMIT_NOFILE, &limit) != 0) aps5::LogErr("[memory] the limit of open files could not be raised: %s\n", std::strerror(errno));
+}
+#endif
 
 class PhysicalBacking {
 public:

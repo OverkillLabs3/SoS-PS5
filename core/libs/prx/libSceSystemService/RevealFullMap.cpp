@@ -1,11 +1,15 @@
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "prx/common/LinuxGameCode.hpp"
+#endif
 #include "prx/libc/include/general/VabiMacros.hpp"
 
 namespace {
@@ -313,14 +317,20 @@ bool Install() {
 bool StartRevealFullMap() {
     const char* option = std::getenv("SOS_REVEAL_FULL_MAP");
     if (option == nullptr || std::strcmp(option, "1") != 0) return false;
+#ifdef _WIN32
     game = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(L"Il2cppUserAssemblies.prx.guest.prx"));
     const auto* headers =
         game != nullptr ? reinterpret_cast<const IMAGE_NT_HEADERS*>(game + reinterpret_cast<const IMAGE_DOS_HEADER*>(game)->e_lfanew) : nullptr;
-    if (headers == nullptr) {
+    const std::uint32_t imageSize = headers != nullptr ? headers->OptionalHeader.SizeOfImage : 0;
+#else
+    std::uint32_t imageSize = 0;
+    game = LinuxGameCode::Find(imageSize);
+#endif
+    if (imageSize == 0) {
         std::fprintf(stderr, "Reveal Full Map: unavailable (Il2cppUserAssemblies is not loaded)\n");
         return false;
     }
-    if (!Recognised(headers->OptionalHeader.SizeOfImage)) {
+    if (!Recognised(imageSize)) {
         std::fprintf(stderr, "Reveal Full Map: unavailable (map code not recognised)\n");
         return false;
     }

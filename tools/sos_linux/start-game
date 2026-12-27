@@ -1,0 +1,6 @@
+#!/bin/sh
+# What the launcher in the AppImage starts. Settings, saves and logs are in LAUNCHER_ROOT.
+usr=$(cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+root=${LAUNCHER_ROOT:?}
+export PYTHONHOME="$usr" PYTHONPATH="$usr/share/sos" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+exec "$usr/bin/python3" -m tools.sos_linux play --root "$root" --build "$usr/share/sos/build"
