@@ -1,7 +1,10 @@
 #include <cstdint>
 #include <cstddef>
 #include "SceTypes.hpp"
+#include "prx/common/StderrLog.hpp"
+#include "prx/libSceNpEntitlementAccess/AddonFolder.hpp"
 #include "prx/libc/include/General.hpp"
+#include "prx/libkernel/AppMetadata/include/AppMetadata.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -33,28 +36,33 @@ std::filesystem::path EntitlementsPath() {
 #endif
 }
 
+void AddAddon(std::vector<NpEntitlementAccessAddcontEntitlementInfo>& addons, const std::string& label, const std::string& source) {
+    NpEntitlementAccessAddcontEntitlementInfo info{};
+    if (label.size() >= sizeof(info.entitlement_label.data)) throw std::runtime_error("NpEntitlementAccess: entitlement label '" + label + "' in " + source + " is longer than 16 characters");
+    for (const auto& addon : addons) if (label == addon.entitlement_label.data) return;
+    std::memcpy(info.entitlement_label.data, label.data(), label.size());
+    info.package_type = 3;
+    info.download_status = 4;
+    addons.push_back(info);
+    aps5::LogErr("[addons] %s found in %s\n", label.c_str(), source.c_str());
+    aps5::LogFlush(aps5::LogStdErr);
+}
+
 const std::vector<NpEntitlementAccessAddcontEntitlementInfo>& OwnedAddons() {
     static const auto owned = [] {
         std::vector<NpEntitlementAccessAddcontEntitlementInfo> addons;
         const auto path = EntitlementsPath();
         std::ifstream file(path);
-        if (!file) {
-            if (std::getenv("ANYPS5_ENTITLEMENTS") != nullptr || std::filesystem::exists(path)) throw std::runtime_error("NpEntitlementAccess: cannot read " + path.string());
-            return addons;
-        }
+        if (!file && (std::getenv("ANYPS5_ENTITLEMENTS") != nullptr || std::filesystem::exists(path))) throw std::runtime_error("NpEntitlementAccess: cannot read " + path.string());
         std::string line;
         while (std::getline(file, line)) {
             line.erase(std::min(line.find_first_of("#;"), line.size()));
             const auto first = line.find_first_not_of(" \t\r");
             if (first == std::string::npos) continue;
-            const auto label = line.substr(first, line.find_last_not_of(" \t\r") + 1 - first);
-            NpEntitlementAccessAddcontEntitlementInfo info{};
-            if (label.size() >= sizeof(info.entitlement_label.data)) throw std::runtime_error("NpEntitlementAccess: entitlement label '" + label + "' in " + path.string() + " is longer than 16 characters");
-            std::memcpy(info.entitlement_label.data, label.data(), label.size());
-            info.package_type = 3;
-            info.download_status = 4;
-            addons.push_back(info);
+            AddAddon(addons, line.substr(first, line.find_last_not_of(" \t\r") + 1 - first), path.string());
         }
+        const auto folder = path.parent_path() / "dlc";
+        for (const auto& label : AddonLabelsInFolder(folder, GetAppTitleId_nid_postfix().value)) AddAddon(addons, label, folder.string());
         return addons;
     }();
     return owned;

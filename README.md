@@ -12,6 +12,8 @@ Made possible by the [AnyPS5](https://github.com/boykopovar/AnyPS5) project. The
    `eboot.bin` (or a decrypted `eboot.elf`), `sce_sys`, `sce_module` and `Media`.
 3. Double-click `SonsOfSparta-PS5.exe`, check the settings and press **Play**.
 
+**DLC (optional):** make a folder named `dlc` next to `SonsOfSparta-PS5.exe` and copy the unpacked folder of **your own** add-on into it, so that there is for example `dlc\Digital Deluxe Edition Upgrade\sce_sys\param.json`. The game finds it on the next start. Add-ons for other games are ignored.
+
 Nothing to install. The very first start prepares the game from your files: a small window explains it and it takes about two minutes. Later starts are fast. Your own files are never modified.
 
 **Show launcher at startup** (in the launcher's Launcher group) controls the settings window. Turn it off to start the game directly with your saved settings. The first-start and controller icon preparation windows still appear when they are needed, and errors are still shown. To show the settings window again, edit `launcher.ini` and set `show=1` in the `[launcher]` section.
@@ -35,7 +37,7 @@ Any XInput/DualSense/DualShock gamepad works. Keyboard, mouse and gamepad can be
 | Triangle | I | |
 | L1 | Q | |
 | R1 | E / Alt | |
-| L2 | (no key) | |
+| L2 | R | Mouse button 4 (back) |
 | R2 | | Right click |
 | L3 / R3 | Shift / Ctrl | |
 | D-pad | Arrow keys | Mouse wheel (up = Up, down = Down) |
@@ -43,6 +45,8 @@ Any XInput/DualSense/DualShock gamepad works. Keyboard, mouse and gamepad can be
 | Right stick | T F G H | |
 | Options | Esc | |
 | Touchpad | Backspace / Tab | |
+
+To change the keys, create a text file named `anyps5-input.ini` next to `SonsOfSparta-PS5.exe` with one line per action, for example `L2 = KEY:F`. The names and rules are in [INPUT_MAPPING.md](docs/user/INPUT_MAPPING.md).
 
 F11 toggles fullscreen. The middle mouse button turns mouse-aim mode on or off (the mouse is captured and drives the right stick).
 

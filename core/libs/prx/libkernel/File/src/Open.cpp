@@ -8,6 +8,7 @@
 #include "prx/libkernel/File/include/File.hpp"
 #include "prx/libkernel/File/include/DirectoryDescriptor.hpp"
 #include <cstring>
+#include <mutex>
 #include <random>
 #include <vector>
 #ifdef _WIN32
@@ -114,8 +115,9 @@ int APS5_VABI sceKernelOpen(const char* path, int flags, std::uint16_t mode) {
         wchar_t executable[MAX_PATH] = {};
         GetModuleFileNameW(nullptr, executable, MAX_PATH);
         native = std::filesystem::path(executable).parent_path() / "dev_urandom.bin";
-        std::error_code ignored;
-        if (!std::filesystem::exists(native, ignored)) {
+        // New data on every start: the same file reused gave the game identical "random" numbers each time.
+        static std::once_flag generated;
+        std::call_once(generated, [&native] {
             std::random_device device;
             std::mt19937_64 engine((static_cast<std::uint64_t>(device()) << 32) ^ device());
             std::vector<std::uint64_t> block(1 << 18);
@@ -127,7 +129,7 @@ int APS5_VABI sceKernelOpen(const char* path, int flags, std::uint16_t mode) {
                 }
                 std::fclose(out);
             }
-        }
+        });
         flags = 0;
     }
 #else
