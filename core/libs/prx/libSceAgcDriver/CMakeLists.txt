@@ -195,7 +195,7 @@ endif()
 #   ANYPS5_PGO=generate  instrumented: writes its profile into ANYPS5_PGO_DIR every 20 s
 #   ANYPS5_PGO=use       built with that profile; code changed since then is optimized normally
 # The profile in pgo/ was recorded on Windows, the one in pgo-linux/ on Linux; the names in it only fit a build there.
-# GCC reads the profiles of its own major version only.
+# GCC reads the profiles of exactly its own version. On Linux those of another 15.x are adapted, see FitProfile.py.
 set(agcPgoDefault "off")
 set(agcPgoFolder "${CMAKE_SOURCE_DIR}/pgo")
 if(MINGW)
@@ -210,6 +210,16 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 set(ANYPS5_PGO "${agcPgoDefault}" CACHE STRING "Profile-guided optimization of the graphics engine: off, generate, use")
 set(ANYPS5_PGO_DIR "${agcPgoFolder}" CACHE PATH "Profile folder")
+set(agcPgoUsed "${ANYPS5_PGO_DIR}")
+if(ANYPS5_PGO STREQUAL "use" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(agcPgoUsed "${CMAKE_CURRENT_BINARY_DIR}/profile")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/FitProfile.py"
+            "${CMAKE_CXX_COMPILER}" "${ANYPS5_PGO_DIR}" "${agcPgoUsed}" RESULT_VARIABLE agcPgoResult)
+    if(NOT agcPgoResult EQUAL 0)
+        message(FATAL_ERROR "The profile in ${ANYPS5_PGO_DIR} does not fit this compiler. -DANYPS5_PGO=off builds without it, about 10 % slower.")
+    endif()
+endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # The names of the profiles are relative to the build folder, so they fit any other one.
     file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" agcProfilePrefix)
@@ -218,7 +228,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_compile_options(${agcTarget} PRIVATE "-fprofile-generate=${ANYPS5_PGO_DIR}" "-fprofile-prefix-path=${agcProfilePrefix}" -fprofile-update=atomic)
             target_compile_definitions(${agcTarget} PRIVATE ANYPS5_PGO_GENERATE)
         elseif(ANYPS5_PGO STREQUAL "use")
-            target_compile_options(${agcTarget} PRIVATE "-fprofile-use=${ANYPS5_PGO_DIR}" "-fprofile-prefix-path=${agcProfilePrefix}" -fprofile-partial-training
+            target_compile_options(${agcTarget} PRIVATE "-fprofile-use=${agcPgoUsed}" "-fprofile-prefix-path=${agcProfilePrefix}" -fprofile-partial-training
                     -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch)
         endif()
     endforeach()
