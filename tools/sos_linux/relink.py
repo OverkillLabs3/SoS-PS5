@@ -18,7 +18,8 @@ def command(relinker: Path, eboot: Path, output: Path, exclude: tuple[str, ...] 
     postpones each module's `DT_INIT` into the title's own `dlopen`."""
     if deferred is None:
         deferred = () if __import__("os").environ.get("SOS_NO_DEFER") else DEFERRED
-    argv = [str(relinker), "--registry", "--skip-syscall-check"]
+    # --to-intel: the console has an AMD processor, and the game uses instructions (SSE4a) that no Intel one knows.
+    argv = [str(relinker), "--registry", "--skip-syscall-check", "--to-intel"]
     for name in exclude:
         argv += ["--exclude-sce-module", name]
     for name in deferred:

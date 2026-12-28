@@ -1,7 +1,11 @@
 #pragma once
 
+// EXTRQ and INSERTQ exist on AMD processors only. The decoder and the arithmetic are the same everywhere, below them is what
+// needs the register state of Windows; core/macos/src/CrashReport.cpp has the one of macOS.
+
 #ifdef _WIN32
 #include <windows.h>
+#endif
 #include <cstddef>
 #include <cstdint>
 
@@ -26,7 +30,7 @@ struct Field {
 
 constexpr std::size_t kMaxInstructionSize = 7;
 
-inline bool Decode(const std::uint8_t* bytes, std::size_t available, Instruction& out) {
+constexpr bool Decode(const std::uint8_t* bytes, std::size_t available, Instruction& out) {
     std::size_t cursor = 0;
     if (available < 4) return false;
     const std::uint8_t prefix = bytes[cursor++];
@@ -65,6 +69,22 @@ inline bool Decode(const std::uint8_t* bytes, std::size_t available, Instruction
     return true;
 }
 
+constexpr std::uint64_t FieldMask(unsigned length) {
+    return length >= 64 ? ~std::uint64_t{0} : ((std::uint64_t{1} << length) - 1);
+}
+
+// The low half of the destination after the instruction; the halves are those of the registers before it.
+constexpr std::uint64_t Result(const Instruction& instruction, std::uint64_t destinationLow, std::uint64_t sourceLow, std::uint64_t sourceHigh) {
+    const std::uint64_t control = instruction.op == Op::Extrq ? sourceLow : sourceHigh;
+    unsigned length = instruction.registerForm ? static_cast<unsigned>(control & 0x3f) : instruction.length & 0x3fu;
+    const unsigned index = instruction.registerForm ? static_cast<unsigned>((control >> 8) & 0x3f) : instruction.index & 0x3fu;
+    if (length == 0) length = 64;
+    const std::uint64_t mask = FieldMask(length);
+    if (instruction.op == Op::Extrq) return (destinationLow >> index) & mask;
+    return (destinationLow & ~(mask << index)) | ((sourceLow & mask) << index);
+}
+
+#ifdef _WIN32
 inline M128A& Register(CONTEXT& context, unsigned number) {
     return context.FltSave.XmmRegisters[number & 15];
 }
@@ -82,10 +102,6 @@ inline Field Resolve(const Instruction& instruction, const CONTEXT& context) {
     }
     if (field.length == 0) field.length = 64;
     return field;
-}
-
-inline std::uint64_t FieldMask(unsigned length) {
-    return length >= 64 ? ~std::uint64_t{0} : ((std::uint64_t{1} << length) - 1);
 }
 
 inline Field Execute(const Instruction& instruction, CONTEXT& context) {
@@ -113,6 +129,6 @@ inline bool Emulate(const std::uint8_t* bytes, std::size_t available, CONTEXT& c
     if (field) *field = resolved;
     return true;
 }
+#endif
 
 }
-#endif

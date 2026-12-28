@@ -43,7 +43,7 @@ class LayoutTest(unittest.TestCase):
     def test_stamp_identity(self):
         stamp_mtime = self.stamp_mtime
         stamp = layout.stamp_value(self.eboot, layout.relinker_binary(self.build), layout.libs_source(self.build))
-        self.assertEqual(stamp.split()[:3], ["1", "10", "100"])
+        self.assertEqual(stamp.split()[:3], [layout.STAMP_FORMAT, "10", "100"])
         self.eboot.write_bytes(b"e" * 11)
         self.assertNotEqual(layout.stamp_value(self.eboot, layout.relinker_binary(self.build), layout.libs_source(self.build)), stamp)
         layout.relinker_binary(self.build).write_bytes(b"x" * 101)

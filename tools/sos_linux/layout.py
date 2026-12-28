@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 RESOURCE_LINKS = ("Media", "sce_sys")
-STAMP_FORMAT = "1"
+STAMP_FORMAT = "2"
 UNPATCHED_DIR = "unpatched"
 MAC_LOADER = "sos-mac"
 

@@ -352,15 +352,31 @@ std::uint64_t insertqReference(std::uint64_t destination, std::uint64_t value, s
     return (destination & ~(mask << index)) | ((value & mask) << index);
 }
 
-std::uint64_t runRegisterFormStub(const Bytes& site, const std::uint64_t (&destination)[2], const std::uint64_t (&source)[2]) {
+std::uint64_t runCode(const Bytes& body, const std::uint64_t (&destination)[2], const std::uint64_t (&source)[2]);
+
+// What stands in for the instruction, or the instruction itself. xmm2 is its destination, xmm5 its source.
+Bytes replacementOf(const Bytes& site) {
     const auto matcher = Codegen::MakeAmd64OnlyInstructionMatcher();
     const auto match = matcher->Match(site.data(), site.size());
-    require(match && match->Lowering == Codegen::Amd64OnlyLowering::Trampoline, "Register form stub was not produced");
+    require(match && match->Lowering != Codegen::Amd64OnlyLowering::Unsupported, "No replacement was produced");
+    if (match->Lowering == Codegen::Amd64OnlyLowering::InPlace) {
+        auto body = match->ReplacementBytes;
+        body.push_back(0xC3);
+        return body;
+    }
     auto body = match->StubBody;
     const auto ret = body.size();
     body.push_back(0xC3);
     const auto displacement = static_cast<std::int32_t>(ret - (match->ReturnBranchOffset + 5));
     std::memcpy(body.data() + match->ReturnBranchOffset + 1, &displacement, sizeof(displacement));
+    return body;
+}
+
+std::uint64_t runRegisterFormStub(const Bytes& site, const std::uint64_t (&destination)[2], const std::uint64_t (&source)[2]) {
+    return runCode(replacementOf(site), destination, source);
+}
+
+std::uint64_t runCode(const Bytes& body, const std::uint64_t (&destination)[2], const std::uint64_t (&source)[2]) {
     void* code = mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     require(code != MAP_FAILED, "cannot map executable memory for the stub");
     std::memcpy(code, body.data(), body.size());
@@ -402,8 +418,38 @@ void registerFormExecution() {
         require(runRegisterFormStub(insertqSame, {value, insertqControl}, {value, insertqControl}) == insertqReference(value, value, insertqControl), "INSERTQ register form stub with equal operands computed the wrong field");
     }
 }
+
+void immediateFormExecution() {
+    unsigned eax = 0x80000001u, ebx = 0, ecx = 0, edx = 0;
+    asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    const bool native = (ecx & (1u << 6)) != 0;  // SSE4a: compare with the processor's own instruction too
+    const std::uint64_t destination = 0x0f1e2d3c4b5a6978ull;
+    const std::uint64_t value = 0x9e3779b97f4a7c15ull;
+    for (unsigned length = 0; length < 64; ++length) {
+        for (unsigned index = 0; index < 64; ++index) {
+            if ((length == 0 ? 64 : length) + index > 64) continue;  // undefined on the processor
+            const auto l = static_cast<std::uint8_t>(length), i = static_cast<std::uint8_t>(index);
+            const auto control = static_cast<std::uint64_t>(length) | (static_cast<std::uint64_t>(index) << 8);
+            const Bytes extrq = {0x66, 0x0F, 0x78, 0xC2, l, i};
+            const Bytes insertq = {0xF2, 0x0F, 0x78, 0xD5, l, i};
+            const Bytes insertqSame = {0xF2, 0x0F, 0x78, 0xD2, l, i};
+            const auto check = [&](const Bytes& site, const std::uint64_t expected, const char* message) {
+                require(runCode(replacementOf(site), {destination, 1}, {value, 2}) == expected, message);
+                if (!native) return;
+                auto original = site;
+                original.push_back(0xC3);
+                require(runCode(original, {destination, 1}, {value, 2}) == expected, "The processor computes something else than the reference");
+            };
+            check(extrq, extrqReference(destination, control), "EXTRQ replacement computed the wrong field");
+            check(insertq, insertqReference(destination, value, control), "INSERTQ replacement computed the wrong field");
+            check(insertqSame, insertqReference(destination, destination, control), "INSERTQ replacement with equal operands computed the wrong field");
+        }
+    }
+    std::cout << "Immediate forms: every length and index" << (native ? ", also compared with this processor\n" : "\n");
+}
 #else
 void registerFormExecution() {}
+void immediateFormExecution() {}
 #endif
 
 void scannerZeroTail() {
@@ -421,6 +467,7 @@ int main() {
         matcherSubstitutions();
         goldenBodies();
         registerFormExecution();
+        immediateFormExecution();
         converterSegment();
         converterFailureOffsets();
         linuxPlacement();
