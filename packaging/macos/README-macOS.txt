@@ -1,4 +1,7 @@
-Sons of Sparta for macOS (Apple silicon, first test version)
+Sons of Sparta for macOS (Apple silicon, EXPERIMENTAL)
+
+Tested on one MacBook Air M1 only. Crashes, wrong graphics and low frame rates are possible, and other Macs may not work
+at all.
 
 You need your own decrypted copy of the game: a folder with eboot.bin, Media, sce_module and sce_sys. No game files are
 included, and your folder is never changed. Tested with PPSA28997, version 01.008.001.

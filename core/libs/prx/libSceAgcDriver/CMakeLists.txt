@@ -230,6 +230,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         elseif(ANYPS5_PGO STREQUAL "use")
             target_compile_options(${agcTarget} PRIVATE "-fprofile-use=${agcPgoUsed}" "-fprofile-prefix-path=${agcProfilePrefix}" -fprofile-partial-training
                     -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                # Ubuntu's GCC adds these checks by itself. The profile was recorded without them and does not fit functions that have them.
+                target_compile_options(${agcTarget} PRIVATE -U_FORTIFY_SOURCE -fcf-protection=none -fno-stack-clash-protection)
+            endif()
         endif()
     endforeach()
     if(ANYPS5_PGO STREQUAL "generate")

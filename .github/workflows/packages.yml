@@ -45,12 +45,24 @@ jobs:
           python3 -m unittest discover -s tests
           python3 launcher/shell/posix/tests/updater_test.py -v
 
+      # GCC finds the profile of functions that are local to a file by the full path of the source, so the build runs in the folder
+      # where the profile was recorded. One file is compiled again to see that they are found.
       - name: Build
-        env: { CC: gcc-15, CXX: g++-15 }
+        env: { CC: gcc-15, CXX: g++-15, RECORDED_IN: /home/bc250/ports/SoS-PS5 }
         run: |
+          sudo mkdir -p "$RECORDED_IN"
+          sudo mount --bind "$PWD" "$RECORDED_IN"
+          cd "$RECORDED_IN"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANYPS5_BSYMBOLIC_PRX=ON -DBUILD_TESTING=OFF
           grep -q '^ANYPS5_PGO:STRING=use' build/CMakeCache.txt || { echo '::error::The profile in pgo-linux/ is not used.'; exit 1; }
           cmake --build build --target libs relinker
+          object=core/libs/prx/libSceAgcDriver/CMakeFiles/libSceAgcDriver.dir/Execution/src/Driver/Draw/Draw.cpp.o
+          ninja -C build -t commands -s "$object" | sed 's/-Wno-missing-profile/-Wmissing-profile/' > build/check.sh
+          grep -q Wmissing-profile build/check.sh
+          (cd build && sh check.sh) 2> build/check.log
+          missing=$(grep -c Wmissing-profile build/check.log || true)
+          echo "Functions without a profile in Draw.cpp: $missing"
+          [ "$missing" -le 2 ] || { echo '::error::Most of the profile in pgo-linux/ is not used.'; exit 1; }
 
       - name: Build the launcher
         env: { CC: gcc-15, CXX: g++-15 }

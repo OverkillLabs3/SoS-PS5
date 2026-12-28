@@ -1,6 +1,6 @@
 # SonsOfSparta-PS5 Native
 
-**God of War: Sons of Sparta for PS5, on Windows, Linux and macOS.**
+**God of War: Sons of Sparta for PS5, on Windows. Linux and macOS versions are experimental.**
 
 Based on [AnyPS5](https://github.com/boykopovar/AnyPS5). The source code is in this repository and the builds are on the [Releases](../../releases) page.
 
@@ -84,7 +84,7 @@ If you created `resolution.txt` with an earlier version, its value is preselecte
 - **Tested with:** God of War: Sons of Sparta, title ID `PPSA28997`, version `01.008.001`. Other versions, regions, patches or repacked dumps have not been tested and may not work.
 - SmartScreen may warn (*More info* → *Run anyway*). Verify with the checksum.
 - Requires Windows 10/11 64-bit and a graphics card with a Vulkan 1.3 driver. About 25 GB of free space is needed for the game files you copy in.
-- The packaged download is for Windows. On Linux the game runs natively too, with the same launcher as an AppImage that `tools/package-appimage.sh` builds. See [Linux](#linux).
+- The Linux and macOS versions are **experimental**: each was tested on very few computers, so expect problems that Windows does not have. See [Linux](#linux) and [macOS](#macos).
 
 ## Building from source
 
@@ -103,6 +103,9 @@ The first configure downloads prebuilt FFmpeg libraries from GitHub, so it needs
 The result is `release\SonsOfSparta-PS5-Native-0.5.0-win64`, the same layout as the download. Copy your own game files next to `SonsOfSparta-PS5.exe` as described above.
 
 ## Linux
+
+> **Experimental.** Tested on very few computers. Crashes, wrong graphics and low frame rates are possible, and other graphics cards
+> and distributions may not work at all.
 
 The compatibility layer builds natively on Linux and the game holds 60 FPS in most of the gameplay that was tested.
 There are two ways to start it.
@@ -201,7 +204,11 @@ The engine reads **`APS5_FPS_CAP`** at the first flip: a number, accepted only b
 given through `debug_env.txt` next to the launcher, whose `KEY=VALUE` lines are loaded into the environment.
 
 ## macOS
-A first test version runs on Apple silicon under Rosetta 2, with Vulkan through MoltenVK. It reaches the main menu and the first level at 1920 x 1080 on a MacBook Air M1, with about 60 frames per second in the first boss fight, and brings the same launcher. How it works is in [core/macos/README.md](core/macos/README.md), and `packaging/macos/package.sh` makes the app and its disk image from a finished build:
+
+> **Experimental.** Tested on one MacBook Air M1. Crashes, wrong graphics and low frame rates are possible, and other Macs may not
+> work at all.
+
+It runs on Apple silicon under Rosetta 2, with Vulkan through MoltenVK. It reaches the main menu and the first level at 1920 x 1080 on a MacBook Air M1, with about 60 frames per second in the first boss fight, and brings the same launcher. How it works is in [core/macos/README.md](core/macos/README.md), and `packaging/macos/package.sh` makes the app and its disk image from a finished build:
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
