@@ -1199,7 +1199,7 @@ bool Outside(const Stopped& stopped, Site* const sites[], std::size_t count) {
 }
 #endif
 
-// Writes to is refused unless the site still holds from: bytes that are neither the game's nor ours must not be overwritten.
+// Writes to is refused unless the site still holds from: bytes that are neither the game's nor a cheat's must not be overwritten.
 bool Write(Site& site, const std::uint8_t* from, const std::uint8_t* to) {
     std::uint8_t* const at = game + site.rva;
     if (std::memcmp(at, from, site.size) != 0) return false;

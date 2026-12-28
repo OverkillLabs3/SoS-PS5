@@ -1,15 +1,18 @@
 #if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <thread>
 #include "prx/libSceSystemService/GameCode.hpp"
 #ifdef __APPLE__
 #include <pthread.h>
 #endif
 #include "prx/libc/include/general/VabiMacros.hpp"
 #include "prx/libSceSystemService/SkipDialogue.hpp"
+#include "prx/libSceSystemService/SystemService.hpp"
 
 namespace {
 
@@ -187,6 +190,8 @@ struct Playables {
     double(APS5_VABI* getSpeed)(const Handle*);
     void(APS5_VABI* setSpeed)(const Handle*, double);
     double(APS5_VABI* getDuration)(const Handle*);
+    float(APS5_VABI* getMaximumDelta)();
+    void(APS5_VABI* setMaximumDelta)(float);
 };
 Playables playables{};
 int playablesState = 0;  // 0 unresolved, 1 ready, -1 missing
@@ -214,6 +219,8 @@ bool PlayablesReady() {
     found &= Resolve(playables.getSpeed, "UnityEngine.Playables.PlayableHandle::GetSpeed_Injected(UnityEngine.Playables.PlayableHandle&)");
     found &= Resolve(playables.setSpeed, "UnityEngine.Playables.PlayableHandle::SetSpeed_Injected(UnityEngine.Playables.PlayableHandle&,System.Double)");
     found &= Resolve(playables.getDuration, "UnityEngine.Playables.PlayableHandle::GetDuration_Injected(UnityEngine.Playables.PlayableHandle&)");
+    found &= Resolve(playables.getMaximumDelta, "UnityEngine.Time::get_maximumDeltaTime()");
+    found &= Resolve(playables.setMaximumDelta, "UnityEngine.Time::set_maximumDeltaTime(System.Single)");
     playablesState = found ? 1 : -1;
     if (!found) std::fprintf(stderr, "Skip dialogue: the cutscene playback calls were not found, cutscenes keep their pace\n");
     return found;
@@ -328,23 +335,34 @@ SceneOwner ResolveOwner(std::uint64_t view) {
 // Slow enough that the timeline still samples short ContinueConversation clips on its way.
 constexpr double kSceneFfSpeed = 10.0;
 constexpr std::uint64_t kSceneFfTimeoutMs = 3000;
+// A frame counts as at most this many seconds while a scene runs fast. The game's own limit of a third of a second lets the scene leap more
+// than three seconds after one long frame. Such a leap went over the start of the first boss fight and the continue that releases the player,
+// and the game waited forever.
+constexpr float kSceneFfMaximumDelta = 0.05f;
+constexpr std::uint64_t kSceneFfMaximumDeltaMs = 50;
+constexpr int kSceneFfIdleCalls = 60;  // status calls of the game, one per frame, without the scene running
 
 struct SceneFF {
     bool active;
     Handle graph, root, continuePlayable;
     std::uint64_t continueMixer, director;
     double originalSpeed;
-    std::uint64_t startMs;
+    float originalMaximumDelta;
+    bool fast;  // the speed is set, one frame after the limit, which only counts from the next frame on
+    std::uint64_t checkedMs, ranMs;  // the time it has run, long frames counted as the scene counts them
+    int idleCalls;                   // status calls since the scene's code last ran
     int pendingContinues;            // one per Cross press on this owner
     std::uint64_t sourceController;  // the conversation of the latest skipped line
     bool sourceConversationClosed;
 };
 SceneFF sceneFF{};
+std::atomic<std::thread::id> sceneFFThread{};
 
 bool SceneFFRootValid() { return playables.graphValid(&sceneFF.graph) && playables.handleValid(&sceneFF.root); }
 
-// Restores the original speed unless the root is gone or something else changed it meanwhile.
+// Restores the original speed and limit unless the root is gone or something else changed them meanwhile.
 void EndSceneFF() {
+    if (playables.getMaximumDelta() == kSceneFfMaximumDelta) playables.setMaximumDelta(sceneFF.originalMaximumDelta);
     if (SceneFFRootValid() && playables.getSpeed(&sceneFF.root) == kSceneFfSpeed) playables.setSpeed(&sceneFF.root, sceneFF.originalSpeed);
     sceneFF.active = false;
     sceneFF.pendingContinues = 0;
@@ -352,7 +370,15 @@ void EndSceneFF() {
 
 void CheckSceneFF() {
     if (!sceneFF.active) return;
-    if (!SceneFFRootValid() || !playables.graphPlaying(&sceneFF.graph) || GetTickCount64() - sceneFF.startMs > kSceneFfTimeoutMs) EndSceneFF();
+    const std::uint64_t now = GetTickCount64(), passed = now - sceneFF.checkedMs;
+    sceneFF.ranMs += passed < kSceneFfMaximumDeltaMs ? passed : kSceneFfMaximumDeltaMs;
+    sceneFF.checkedMs = now;
+    sceneFF.idleCalls = 0;
+    if (!SceneFFRootValid() || !playables.graphPlaying(&sceneFF.graph) || sceneFF.ranMs > kSceneFfTimeoutMs) EndSceneFF();
+    if (sceneFF.active && !sceneFF.fast) {
+        playables.setSpeed(&sceneFF.root, kSceneFfSpeed);
+        sceneFF.fast = true;
+    }
 }
 
 // The continue that skipped the line may already have closed its conversation.
@@ -366,8 +392,9 @@ void StartSceneFF(const SceneOwner& scene) {
     const bool valid = playables.graphValid(&scene.graph) && playables.handleValid(&scene.root) && playables.rootCount(&scene.graph) == 1;
     const double speed = valid ? playables.getSpeed(&scene.root) : 0.0;
     if (!(speed > 0.0) || speed == kSceneFfSpeed) return;
-    sceneFF = {true, scene.graph, scene.root, scene.continuePlayable, scene.continueMixer, scene.director, speed, GetTickCount64(), 1, 0, false};
-    playables.setSpeed(&sceneFF.root, kSceneFfSpeed);
+    sceneFF = {true, scene.graph, scene.root, scene.continuePlayable, scene.continueMixer, scene.director, speed, playables.getMaximumDelta(), false, GetTickCount64(), 0, 0, 1, 0, false};
+    sceneFFThread = std::this_thread::get_id();
+    if (sceneFF.originalMaximumDelta > kSceneFfMaximumDelta) playables.setMaximumDelta(kSceneFfMaximumDelta);
     SetSceneFFSource(scene);
 }
 
@@ -383,7 +410,7 @@ void AdvanceScene(const SceneOwner& scene) {
         StartSceneFF(scene);
     } else if (SameSceneFFOwner(scene)) {
         ++sceneFF.pendingContinues;
-        sceneFF.startMs = GetTickCount64();
+        sceneFF.ranMs = 0;
         SetSceneFFSource(scene);
     }
 }
@@ -472,7 +499,7 @@ void OnContinueMixer(const Saved& r) {
         return;
     }
     if (--sceneFF.pendingContinues > 0) {
-        sceneFF.startMs = GetTickCount64();
+        sceneFF.ranMs = 0;
         return;
     }
     EndSceneFF();
@@ -670,5 +697,11 @@ bool StartSkipDialogue() {
 [[maybe_unused]] const bool skipDialogueStarted = StartSkipDialogue();
 #endif
 
+}
+
+// A scene that is cut off while it runs fast never runs its own code again, and the limit belongs to the whole game, not to the scene.
+void SkipDialogueStatusCall() {
+    if (sceneFFThread.load(std::memory_order_relaxed) != std::this_thread::get_id()) return;
+    if (sceneFF.active && ++sceneFF.idleCalls > kSceneFfIdleCalls) EndSceneFF();
 }
 #endif

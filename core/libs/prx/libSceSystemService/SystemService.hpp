@@ -21,4 +21,7 @@ constexpr int SYSTEM_SERVICE_PARAM_TIME_FORMAT_24HOUR = 1;
 constexpr int SYSTEM_SERVICE_PARAM_GAME_PARENTAL_OFF = 0;
 constexpr int SYSTEM_SERVICE_PARAM_ENTER_BUTTON_CROSS = 1;
 
+// SkipDialogue.cpp: the game asks for the status every frame.
+void SkipDialogueStatusCall();
+
 #endif

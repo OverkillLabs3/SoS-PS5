@@ -122,6 +122,7 @@ int APS5_VABI sceSystemServiceGetStatus(SystemServiceStatus* status) {
   return SYSTEM_SERVICE_ERROR_PARAMETER;
  }
  *status = SystemServiceStatus{};
+ SkipDialogueStatusCall();
  return SYSTEM_SERVICE_OK;
 }
 
