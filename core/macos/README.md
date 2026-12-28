@@ -35,7 +35,7 @@ its own unwinder in `libc.prx`, and `src/CrashReport.cpp` names guest addresses.
 * A program started from the Finder may open 256 files, and every piece of direct memory is one. `sos-mac` raises the limit.
 * macOS wants windows and events on the first thread, so the game's main runs on a second one and the first serves jobs.
 * The heap of macOS is slow for what the render threads do, more so under Rosetta. `src/HostHeap.cpp` replaces C++'s `new`
-  and `delete` with mimalloc and registers it as a malloc zone, because libc++ frees blocks of ours with its own operators.
+  and `delete` with mimalloc and registers it as a malloc zone, because libc++ frees some of its blocks with its own operators.
 * A tile based GPU and MoltenVK want other shaders: no `NoContraction` (it becomes a call Metal may not optimize), no
   emulated lanes where a fragment does not need them (`SpirvTarget` in `core/shader/recompiler/Recompiler.hpp`).
 * The game waits for the end of a frame before it sends the next. It hears of it as soon as the frame before is done and no

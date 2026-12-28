@@ -44,7 +44,7 @@ int APS5_VABI __cxa_atexit_nid_postfix(void (APS5_VABI *func)(void*), void* arg,
     if (!g_exitRunnerRegistered) {
         g_exitRunnerRegistered = true;
 #ifndef __APPLE__
-        // On macOS the end of the process is ours alone. The title never ends by itself on the console, and its modules
+        // On macOS the end of the process belongs to this code alone. The title never ends by itself on the console, and its modules
         // free into an allocator that its main program has taken down by then (libresonanceaudio does), which aborts.
         std::atexit([] { CxaFinalize_nid_no_patch(nullptr); });
 #endif

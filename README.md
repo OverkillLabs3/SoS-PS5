@@ -1,13 +1,13 @@
 # SonsOfSparta-PS5 Native
 
-**God of War: Sons of Sparta for PS5, running on Windows through AnyPS5. The compatibility layer also builds and runs on Linux - see [Linux](#linux).**
+**God of War: Sons of Sparta for PS5, on Windows, Linux and macOS.**
 
-Made possible by the [AnyPS5](https://github.com/boykopovar/AnyPS5) project. The source code is in this repository and the build is on the [Releases](../../releases) page.
+Based on [AnyPS5](https://github.com/boykopovar/AnyPS5). The source code is in this repository and the builds are on the [Releases](../../releases) page.
 
 ![God of War: Sons of Sparta running on Windows at 60 FPS](screenshot.jpg)
 
 ## How to play
-1. Download `SonsOfSparta-PS5-Native-0.4.1-win64.zip` and extract it anywhere.
+1. Download `SonsOfSparta-PS5-Native-0.5.0-win64.zip` and extract it anywhere.
 2. Copy **your own** decrypted game files into the same folder as `SonsOfSparta-PS5.exe`:
    `eboot.bin` (or a decrypted `eboot.elf`), `sce_sys`, `sce_module` and `Media`.
 3. Double-click `Launcher.exe` (or `SonsOfSparta-PS5.exe`, which opens it), check the settings and press **Play**.
@@ -25,7 +25,7 @@ Closing the game window ends it within a few seconds. Logs are in the `logs` fol
 ## Highlights
 - The game's own x86-64 code runs directly on your CPU, with no CPU emulation. The PS5 system libraries and GPU commands are reimplemented through a compatibility layer, similar to Wine and DXVK
 - Playable from the logo through gameplay, with music and sound effects
-- About 60 FPS in menus and gameplay on our test PC (RTX 5070 Ti), with optional 120 FPS and unlocked frame rate in the launcher
+- About 60 FPS in menus and gameplay on the test PC (RTX 5070 Ti), with optional 120 FPS and unlocked frame rate in the launcher
 - HDR output: sun, fire and sparks use the brightness of an HDR screen, text and menus stay as they are
 - The controller is read at the moment the game asks for it, not a frame earlier
 - Keyboard and any XInput/DualSense/DualShock gamepad; saves are kept next to the game
@@ -95,16 +95,16 @@ git clone --recursive https://github.com/OverkillLabs3/SoS-PS5.git
 cd SoS-PS5
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target libs relinker SonsOfSparta-PS5
-powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Version 0.4.1
+powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Version 0.5.0
 ```
 
 The first configure downloads prebuilt FFmpeg libraries from GitHub, so it needs internet access. The first build takes a while.
 
-The result is `release\SonsOfSparta-PS5-Native-0.4.1-win64`, the same layout as the download. Copy your own game files next to `SonsOfSparta-PS5.exe` as described above.
+The result is `release\SonsOfSparta-PS5-Native-0.5.0-win64`, the same layout as the download. Copy your own game files next to `SonsOfSparta-PS5.exe` as described above.
 
 ## Linux
 
-The compatibility layer builds natively on Linux and the game holds 60 FPS in most of the gameplay we tested.
+The compatibility layer builds natively on Linux and the game holds 60 FPS in most of the gameplay that was tested.
 There are two ways to start it.
 
 ### AppImage
@@ -120,7 +120,7 @@ folder next to the AppImage, or in `~/.local/share/SonsOfSparta-PS5` when that p
 only read.
 
 Not available on Linux: HDR and the PlayStation or Xbox choice for the button icons. An add-on goes in `prepared/dlc`
-(with the AppImage `data/prepared/dlc`) instead of `dlc`; that has not been tried yet.
+(with the AppImage `data/prepared/dlc`) instead of `dlc`.
 
 ### From source
 
@@ -173,7 +173,7 @@ with `patchelf`, `squashfs-tools` and `curl` installed, so that the bundled Pyth
 ```
 cmake -S launcher/shell/posix -B build-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DIMGUI_DIR="$PWD/3rdparty/imgui"
 cmake --build build-launcher --target launcher
-tools/package-appimage.sh --version 0.4.3 --build build --launcher build-launcher/launcher --out release
+tools/package-appimage.sh --version 0.5.0 --build build --launcher build-launcher/launcher --out release
 ```
 
 The glibc of the machine that builds the libraries is the oldest one the AppImage runs on.

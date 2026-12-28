@@ -17,8 +17,12 @@ Play
   where it is.
 - Settings in the launcher: frame rate (60, 120, unlocked), resolution, window or borderless full screen, performance
   overlay, skip intro, skip dialogue (Cross skips the line), reveal the full map, check for new versions.
-- Keys: Enter = Cross, C = Circle, left click = Square, I = Triangle, W A S D = left stick, arrow keys = D-pad,
-  Esc = Options, F11 = full screen, F12 = performance overlay.
+- Keys: Enter or Space = Cross, C = Circle, left click = Square, I = Triangle, Q = L1, E = R1, R = L2, right click = R2,
+  Shift = L3, Ctrl = R3, W A S D = left stick, F H T G = right stick, arrow keys = D-pad, Tab = map, Esc = Options,
+  F11 = full screen, F12 = performance overlay, Cmd+Q = quit. Also Alt (Option) = R1, Backspace (Delete) = left half of the
+  touchpad, mouse wheel = D-pad up and down, first side button = L2, middle click = mouse control on or off.
+- DLC (optional): press Play once, then copy the unpacked folder of your own add-on into
+  ~/Library/Application Support/SonsOfSparta-PS5/prepared/dlc (make the folder dlc). The game finds it on the next start.
 - Everything is in ~/Library/Application Support/SonsOfSparta-PS5: launcher.ini, game-folder, logs/last-run.log, and in
   prepared the prepared game with its logs and your saves (_sd).
 

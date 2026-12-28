@@ -1,4 +1,4 @@
-// mimalloc for the import tables of our own libraries. The game, libc.prx and Windows keep their heaps, and a block always
+// mimalloc for the import tables of the host's own libraries. The game, libc.prx and Windows keep their heaps, and a block always
 // goes back to the heap it came from. APS5_SYSTEM_HEAP=1 turns it off.
 
 #include <windows.h>

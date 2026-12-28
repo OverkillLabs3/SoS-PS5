@@ -1,5 +1,5 @@
 // mimalloc for the C++ operators of the host libraries. malloc and the heap of the game stay as they are.
-// The heap is also registered as a malloc zone, because libc++ frees some of our blocks with its own operators.
+// The heap is also registered as a malloc zone, because libc++ frees some of its blocks with its own operators.
 // APS5_SYSTEM_HEAP=1 turns it off.
 #include <atomic>
 #include <cstdlib>
